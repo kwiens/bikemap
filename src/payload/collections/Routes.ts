@@ -9,6 +9,7 @@ import { routeNetwork } from '@/payload/endpoints/route-network';
 import { resolveRouteSource } from '@/payload/hooks/resolveRouteSource';
 import { parseTrailGeometry } from '@/payload/osm/geometry';
 import { parseRoutePlan } from '@/payload/routing/plan';
+import { parseGeographicBounds } from '@/utils/geographic-bounds';
 
 const publishedTrailsForRouteCity: FilterOptions = ({ data }) =>
   isCityId(data.city)
@@ -232,31 +233,44 @@ export const Routes: CollectionConfig = {
           name: 'reverseDirection',
           type: 'checkbox',
           defaultValue: false,
-          admin: { width: '25%' },
-        },
-        {
-          name: 'bounds',
-          type: 'json',
           admin: {
-            width: '50%',
-            readOnly: true,
-            condition: (_, siblingData) =>
-              siblingData.geometrySource !== 'trail' &&
-              siblingData.geometrySource !== 'composed' &&
-              siblingData.geometrySource !== 'drawn',
-            description: '[west, south, east, north] bounds.',
-          },
-        },
-        {
-          name: 'reverseArrowBounds',
-          type: 'json',
-          admin: {
-            width: '50%',
-            description:
-              'Optional bounds where route arrows need their direction flipped.',
+            width: '25%',
+            // Flips the arrows, so it means nothing without them.
+            condition: (_, siblingData) => siblingData.isDirectional === true,
           },
         },
       ],
+    },
+    {
+      name: 'reverseArrowBounds',
+      type: 'json',
+      admin: {
+        // Only arrows read from a Studio layer's tiles are flipped by box; an
+        // inline route's arrows follow its own line. Both conditions must hold
+        // for the field to do anything.
+        condition: (_, siblingData) =>
+          siblingData.isDirectional === true &&
+          siblingData.geometrySource === 'studio',
+        description:
+          'Boxes where the arrows point the other way, one [west, south, east, north] per line.',
+        components: {
+          // Payload's JSON editor loads its code from a CDN that the admin's
+          // Content-Security-Policy blocks, so it never finishes loading.
+          Field: '@/payload/components/BoundsListField#BoundsListField',
+        },
+      },
+      validate: validateReverseArrowBounds,
+    },
+    {
+      name: 'bounds',
+      type: 'json',
+      admin: {
+        // Measured from the line on save and read only by the public map's
+        // zoom-to-fit. There is nothing here for a curator to edit, and the
+        // JSON editor it would render cannot load under the admin's CSP.
+        hidden: true,
+        readOnly: true,
+      },
     },
     {
       name: 'plan',
@@ -344,4 +358,18 @@ export function validateRouteGeometry(
   return parsed.parts.length > 0
     ? true
     : 'Route geometry must contain at least one line.';
+}
+
+/** Optional: empty means no box flips any arrows. */
+export function validateReverseArrowBounds(value: unknown): string | true {
+  if (value === null || value === undefined) return true;
+  if (!Array.isArray(value)) {
+    return 'Reverse arrow bounds must be a list of [west, south, east, north] boxes.';
+  }
+  const invalid = value.findIndex(
+    (box) => parseGeographicBounds(box) === undefined,
+  );
+  return invalid === -1
+    ? true
+    : `Box ${invalid + 1} must be [west, south, east, north] in degrees, with west ≤ east and south ≤ north.`;
 }

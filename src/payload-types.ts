@@ -180,9 +180,9 @@ export interface Route {
   isDirectional?: boolean | null;
   reverseDirection?: boolean | null;
   /**
-   * [west, south, east, north] bounds.
+   * Boxes where the arrows point the other way, one [west, south, east, north] per line.
    */
-  bounds?:
+  reverseArrowBounds?:
     | {
         [k: string]: unknown;
       }
@@ -191,10 +191,7 @@ export interface Route {
     | number
     | boolean
     | null;
-  /**
-   * Optional bounds where route arrows need their direction flipped.
-   */
-  reverseArrowBounds?:
+  bounds?:
     | {
         [k: string]: unknown;
       }
@@ -657,8 +654,8 @@ export interface RoutesSelect<T extends boolean = true> {
   distance?: T;
   isDirectional?: T;
   reverseDirection?: T;
-  bounds?: T;
   reverseArrowBounds?: T;
+  bounds?: T;
   plan?: T;
   geom?: T;
   sourcePath?: T;
