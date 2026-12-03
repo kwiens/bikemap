@@ -30,7 +30,9 @@ The app resizes photos to a 1,600-pixel longest edge on the device. The server
 accepts up to 3 MB, validates and re-encodes the image, and strips metadata.
 A separate Postgres table stores the photo bytes in the same transaction as
 the issue, so normal Payload reads only fetch report metadata. Issue deletion
-also removes its photo. A retry after a lost response reuses the submission ID.
+also removes its photo. A retry after a lost response reuses the submission ID,
+which is matched on its own, so a retry from a new network still finds the
+first report.
 
 ## Where it shows
 
@@ -114,7 +116,7 @@ Three switches, and **any one of them being off is enough**:
 
 | Where | What it closes |
 |---|---|
-| Settings → **Condition reporting** | the whole map |
+| Settings → **Condition reporting** | the whole map, including trail issues |
 | A **trail complex** → Condition reports | every trail in it |
 | A **trail** → Condition reports | just that one |
 
@@ -127,6 +129,10 @@ The site-wide switch exists mainly **for a fork**. This repo is meant to be stoo
 up by any trail org, and some will want the curated trail data without a public
 form on it; without this their only option is not deploying the feature. It is
 also the fastest lever if the form is ever abused at scale.
+
+The site-wide switch is the only one that closes **Report trail issue** as well.
+The trail and complex switches close condition reports only: a trail shut for
+logging can still have a tree down across it, and stewards want to hear about it.
 
 ### What closing does *not* do
 

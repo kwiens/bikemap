@@ -242,7 +242,11 @@ export async function getConditionSummary(
     }
 
     return {
-      issueReportingAvailable: issueSchema.rows[0]?.available === true,
+      // The site switch closes the issue form too. The schema probe keeps the
+      // button off a deployment whose database predates the issue migration,
+      // such as a preview, which skips migrations.
+      issueReportingAvailable:
+        enabled && issueSchema.rows[0]?.available === true,
       latest,
       // Skipped when the site switch is off — `reporting` already says every
       // trail is closed, in one field rather than hundreds of identical entries.

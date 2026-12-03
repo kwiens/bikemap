@@ -852,6 +852,23 @@ staff-only records with their own category, status, and optional comment and pho
   on a shut trail, what it was like when someone last rode it is the point.
   Ask `lockFor(summary, slug)` rather than reading `locked`/`reporting`
   separately, or the precedence gets re-derived and drifts.
+- **Trail issues are a second anonymous door, guarded the same way.**
+  `TrailIssues` has `create: () => false`, which keeps Payload's own
+  `/api/trail-issues` shut; riders write through `POST /api/map/trail-issues`
+  → `submitTrailIssue` (`src/payload/issues/submit.ts`), which reuses
+  `guard.ts`, re-checks the site-wide `condition-reporting` switch (403 when
+  off; issues have no per-trail or per-complex switch), and dedupes retries on
+  the client's `submissionId` alone so a retry from a new IP still matches.
+  Refusals happen before the photo is decoded, and sharp runs before the
+  transaction opens, so a resize never holds a pooled connection or the
+  reporter lock.
+- **`trail_issue_photos` is a hand-written table outside Payload's schema**
+  (`bytea`, `ON DELETE CASCADE` from `trail_issues`). It is not in
+  `payload-types.ts` or the migration snapshots, so a generated migration will
+  never mention it: any later migration that rebuilds or renames
+  `trail_issues` must carry it by hand. Photos are served only by the
+  collection's authenticated `/api/trail-issues/:id/photo` endpoint, which
+  reads the issue with `overrideAccess: false` first.
 - **The hidden button is a courtesy; `submitConditionReport` is the gate.** It
   re-checks all three switches and returns **403** with the same message. The
   flag is named for the exception (`conditionReportsClosed`, default false) so

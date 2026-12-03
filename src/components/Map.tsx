@@ -134,6 +134,14 @@ const MapboxMap = memo(function MapboxMap() {
   const mapContainer = useRef<HTMLDivElement>(null);
   const map = useRef<mapboxgl.Map | null>(null);
   const { latest: latestConditions } = useTrailConditions();
+  // Every conditions poll builds a new `latest`, so the overlay keys on which
+  // trails are shut rather than on that object.
+  const latestConditionsRef = useRef(latestConditions);
+  latestConditionsRef.current = latestConditions;
+  const closedSlugsKey = Object.keys(latestConditions)
+    .filter((slug) => latestConditions[slug].marksClosed)
+    .sort()
+    .join('\n');
   // Removes the OSM trail selection's window listeners on teardown/restyle.
   const osmSelectionCleanup = useRef<(() => void) | null>(null);
   const [recordingActive, setRecordingActive] = useState(false);
@@ -1306,10 +1314,13 @@ const MapboxMap = memo(function MapboxMap() {
       if (!map.current) return;
       setClosedTrails(
         map.current,
-        closedTrails({ latest: latestConditions }, getMountainBikeTrails()),
+        closedTrails(
+          { latest: latestConditionsRef.current },
+          getMountainBikeTrails(),
+        ),
       );
     });
-  }, [isEmbed, isMtbEmbed, latestConditions]);
+  }, [isEmbed, isMtbEmbed, closedSlugsKey]);
 
   return (
     <>

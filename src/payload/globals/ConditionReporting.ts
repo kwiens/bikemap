@@ -1,11 +1,12 @@
 import type { GlobalConfig } from 'payload';
 
 /**
- * The site-wide switch for condition reporting.
+ * The site-wide switch for rider reporting.
  *
- * The outermost of three — this, a trail complex, and a single trail — and any
- * one of them being off closes reporting. Mainly here for a fork that wants the
- * trail data without a public form.
+ * For condition reports it is the outermost of three — this, a trail complex,
+ * and a single trail — and any one of them being off closes reporting. It also
+ * closes the trail issue form, which has no per-trail switch. Mainly here for a
+ * fork that wants the trail data without a public form.
  *
  * Turns off *new reports*, not the display: existing ones stay visible.
  */
@@ -14,7 +15,7 @@ export const ConditionReporting: GlobalConfig = {
   label: 'Condition reporting',
   admin: {
     description:
-      'Whether riders can report trail conditions. Turning this off leaves existing reports visible.',
+      'Whether riders can report trail conditions and trail issues. Turning this off leaves existing reports visible.',
     group: 'Settings',
   },
   access: {
@@ -28,7 +29,8 @@ export const ConditionReporting: GlobalConfig = {
       defaultValue: true,
       label: 'Accept condition reports',
       admin: {
-        description: 'Untick to close the report form across the whole map.',
+        description:
+          'Untick to close the condition and trail issue forms across the whole map.',
       },
     },
     {

@@ -950,7 +950,7 @@ export interface PayloadMigrationsSelect<T extends boolean = true> {
   createdAt?: T;
 }
 /**
- * Whether riders can report trail conditions. Turning this off leaves existing reports visible.
+ * Whether riders can report trail conditions and trail issues. Turning this off leaves existing reports visible.
  *
  * This interface was referenced by `Config`'s JSON-Schema
  * via the `definition` "condition-reporting".
@@ -958,7 +958,7 @@ export interface PayloadMigrationsSelect<T extends boolean = true> {
 export interface ConditionReporting {
   id: number;
   /**
-   * Untick to close the report form across the whole map.
+   * Untick to close the condition and trail issue forms across the whole map.
    */
   enabled?: boolean | null;
   /**

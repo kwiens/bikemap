@@ -15,18 +15,16 @@ import { faTimes } from '@fortawesome/free-solid-svg-icons';
 import { activeCityId } from '@/config/map.config';
 import { useTrailConditions } from '@/components/TrailConditionsProvider';
 import type { ConditionReport } from '@/data/trail-conditions';
-import { MAP_EVENTS } from '@/events';
+import { dispatchMapEvent, MAP_EVENTS, type MapEventDetails } from '@/events';
+import { useMapEvent } from '@/hooks/useMapEvent';
 import { cn } from '@/lib/utils';
 import { ReportSelect } from './ReportSelect';
 
-interface OpenDetail {
-  slug: string;
-  trailName: string;
-}
-
 export function ConditionReportModal() {
   const { options, recordLocal, refresh } = useTrailConditions();
-  const [target, setTarget] = useState<OpenDetail | null>(null);
+  const [target, setTarget] = useState<
+    MapEventDetails['condition-report-open'] | null
+  >(null);
   const [condition, setCondition] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -39,19 +37,13 @@ export function ConditionReportModal() {
     setSubmitting(false);
   }, []);
 
-  useEffect(() => {
-    const handleOpen = (event: Event) => {
-      const detail = (event as CustomEvent).detail as OpenDetail;
-      setTarget(detail);
-      setError(null);
-      // Clear the previous trail's choice, or one click files it against this
-      // trail — the select is pre-filled, so the required check wouldn't stop it.
-      setCondition('');
-    };
-    window.addEventListener(MAP_EVENTS.CONDITION_REPORT_OPEN, handleOpen);
-    return () =>
-      window.removeEventListener(MAP_EVENTS.CONDITION_REPORT_OPEN, handleOpen);
-  }, []);
+  useMapEvent(MAP_EVENTS.CONDITION_REPORT_OPEN, (detail) => {
+    setTarget(detail);
+    setError(null);
+    // Clear the previous trail's choice, or one click files it against this
+    // trail — the select is pre-filled, so the required check wouldn't stop it.
+    setCondition('');
+  });
 
   // Escape closes, as it does for any dialog.
   useEffect(() => {
@@ -99,15 +91,15 @@ export function ConditionReportModal() {
         method: 'POST',
       });
 
-      const data = (await response.json()) as {
-        error?: string;
-        report?: ConditionReport;
-      };
+      // A platform error page (a 502 or 504) is HTML, not JSON. That is a
+      // server failure, not a lost connection, so don't let it reach the catch.
+      const data: { error?: string; report?: ConditionReport } | null =
+        await response.json().catch(() => null);
 
-      if (!response.ok) {
+      if (!response.ok || !data) {
         // The server's messages are written for a person; show them rather than
         // inventing a generic one.
-        setError(data.error ?? 'That did not go through. Please try again.');
+        setError(data?.error ?? 'That did not go through. Please try again.');
         setSubmitting(false);
         return;
       }
@@ -120,11 +112,9 @@ export function ConditionReportModal() {
         refresh();
       }
 
-      window.dispatchEvent(
-        new CustomEvent(MAP_EVENTS.TOAST, {
-          detail: { message: `Thanks — ${target.trailName} updated` },
-        }),
-      );
+      dispatchMapEvent(MAP_EVENTS.TOAST, {
+        message: `Thanks — ${target.trailName} updated`,
+      });
       close();
     } catch {
       setError('Could not reach the server. Please try again.');
