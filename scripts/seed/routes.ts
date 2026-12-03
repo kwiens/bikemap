@@ -48,29 +48,19 @@ export async function upsertImportedRoute(
     sourceSha256: input.sourceSha256,
     sourceTrail: null,
   };
-  const existing = await payload.find({
-    collection: 'routes',
-    depth: 0,
-    limit: 1,
-    pagination: false,
-    where: {
-      and: [{ city: { equals: city } }, { routeId: { equals: route.id } }],
-    },
-  });
+  const existing = await findRoute(payload, city, route.id);
 
-  if (existing.docs[0]) {
-    // A curator deliberately switched this public route to a Trail. Keep that
-    // live relationship instead of silently restoring imported geometry on a
-    // deploy or seed rerun.
-    if (existing.docs[0].geometrySource === 'trail') {
+  if (existing) {
+    // A curator can replace the imported geometry in the editor.
+    if (isCuratorOwned(existing)) {
       return 'preserved';
     }
-    if (isCurrent(existing.docs[0], data)) {
+    if (isCurrent(existing, data)) {
       return 'unchanged';
     }
     await payload.update({
       collection: 'routes',
-      id: existing.docs[0].id,
+      id: existing.id,
       data,
     });
     return 'updated';
@@ -78,7 +68,11 @@ export async function upsertImportedRoute(
 
   await payload.create({
     collection: 'routes',
-    data: { ...data, isDirectional: route.isDirectional ?? false },
+    data: {
+      ...data,
+      featured: route.featured ?? true,
+      isDirectional: route.isDirectional ?? false,
+    },
   });
   return 'created';
 }
@@ -112,12 +106,13 @@ export async function upsertStudioRoute(
   const existing = await findRoute(payload, city, route.id);
 
   if (existing) {
-    // Imported and trail-linked geometry are deliberate migrations away from
-    // Studio. A deploy must never switch either one back. An imported row with
-    // no geometry is not a usable migration, so repair that partial state.
+    // Imported, trail-linked, and composed geometry are deliberate migrations
+    // away from Studio. A deploy must never switch any of them back. An
+    // imported row with no geometry is not a usable migration, so repair that
+    // partial state.
     const hasImportedGeometry =
       existing.geometrySource === 'imported' && existing.geom != null;
-    if (existing.geometrySource === 'trail' || hasImportedGeometry) {
+    if (isCuratorOwned(existing) || hasImportedGeometry) {
       return 'preserved';
     }
     if (isCurrent(existing, data)) {
@@ -129,9 +124,22 @@ export async function upsertStudioRoute(
 
   await payload.create({
     collection: 'routes',
-    data: { ...data, isDirectional: route.isDirectional ?? false },
+    data: {
+      ...data,
+      featured: route.featured ?? true,
+      isDirectional: route.isDirectional ?? false,
+    },
   });
   return 'created';
+}
+
+/** Geometry sources only a curator picks, which no seed may overwrite. */
+function isCuratorOwned(existing: Route): boolean {
+  return (
+    existing.geometrySource === 'trail' ||
+    existing.geometrySource === 'composed' ||
+    existing.geometrySource === 'drawn'
+  );
 }
 
 async function findRoute(

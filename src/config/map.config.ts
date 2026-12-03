@@ -1,4 +1,5 @@
 import type { CityId } from '@/data/cities/types';
+import { type MapProviderConfig, mapboxProvider } from './map-provider';
 
 // Centralized map configuration
 // This file contains geo-specific settings for each supported city. A fork can
@@ -33,11 +34,8 @@ export type GBFSConfig = StationGBFSConfig | FreeBikeGBFSConfig;
 export interface MapConfig {
   cityId: CityId;
 
-  // Mapbox settings
-  mapbox: {
-    accessToken: string;
-    styleUrl: string;
-  };
+  // Every map-vendor endpoint this city uses
+  provider: MapProviderConfig;
 
   // Default map view
   defaultView: {
@@ -65,29 +63,11 @@ export interface MapConfig {
   };
 }
 
-// The upstream Open Bike Map style. Its `composite` source merges Mapbox's own
-// tilesets with private `swuller.*` ones, so **only a token on that account can
-// render it** — every other token gets a 404 for the whole composite, which
-// silently blanks the entire basemap while runtime-attached sources (GeoJSON
-// overlays, the OSM trails tileset) keep drawing. The symptom is a map showing
-// trails floating on nothing.
-//
-// A fork therefore needs its own style: set NEXT_PUBLIC_MAPBOX_STYLE_URL.
-const DEFAULT_STYLE_URL =
-  'mapbox://styles/swuller/cm91zy289001p01qu4cdsdcgt?optimize=true';
-
-const styleUrl = process.env.NEXT_PUBLIC_MAPBOX_STYLE_URL || DEFAULT_STYLE_URL;
-
 // Chattanooga configuration
 const chattanoogaConfig: MapConfig = {
   cityId: 'chattanooga',
 
-  mapbox: {
-    // Public (pk.*) Mapbox token — set NEXT_PUBLIC_MAPBOX_TOKEN in .env.local
-    // and in your host's environment for production. See .env.example.
-    accessToken: process.env.NEXT_PUBLIC_MAPBOX_TOKEN ?? '',
-    styleUrl,
-  },
+  provider: mapboxProvider(),
 
   defaultView: {
     center: [-85.306739, 35.059623], // Outdoor Chattanooga
@@ -122,10 +102,7 @@ const chattanoogaConfig: MapConfig = {
 const bendConfig: MapConfig = {
   cityId: 'bend',
 
-  mapbox: {
-    accessToken: process.env.NEXT_PUBLIC_MAPBOX_TOKEN ?? '',
-    styleUrl,
-  },
+  provider: mapboxProvider(),
 
   defaultView: {
     center: [-121.3153, 44.0582],
@@ -196,16 +173,23 @@ export function cityIdForHostname(
     return undefined;
   }
 
-  let hostMap: Record<string, string>;
+  let hostMap: unknown;
   try {
-    hostMap = JSON.parse(hostMapRaw) as Record<string, string>;
+    hostMap = JSON.parse(hostMapRaw);
   } catch {
+    console.warn('NEXT_PUBLIC_CITY_HOST_MAP must be a JSON object.');
+    return undefined;
+  }
+  if (!hostMap || typeof hostMap !== 'object' || Array.isArray(hostMap)) {
     console.warn('NEXT_PUBLIC_CITY_HOST_MAP must be a JSON object.');
     return undefined;
   }
 
   const normalizedHostname = normalizeHostname(hostname);
-  return parseCityIdOrUndefined(hostMap[normalizedHostname]);
+  const mapped = Object.hasOwn(hostMap, normalizedHostname)
+    ? (hostMap as Record<string, unknown>)[normalizedHostname]
+    : undefined;
+  return isCityId(mapped) ? mapped : undefined;
 }
 
 /** Resolve a `?city=` value. Repeated params follow URLSearchParams.get() and

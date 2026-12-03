@@ -44,8 +44,7 @@
           "type": "enum_routes_geometry_source",
           "typeSchema": "public",
           "primaryKey": false,
-          "notNull": false,
-          "default": "'imported'"
+          "notNull": false
         },
         "source_trail_id": {
           "name": "source_trail_id",
@@ -58,6 +57,13 @@
           "type": "varchar",
           "primaryKey": false,
           "notNull": false
+        },
+        "featured": {
+          "name": "featured",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": false,
+          "default": false
         },
         "color": {
           "name": "color",
@@ -108,6 +114,12 @@
         },
         "reverse_arrow_bounds": {
           "name": "reverse_arrow_bounds",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "plan": {
+          "name": "plan",
           "type": "jsonb",
           "primaryKey": false,
           "notNull": false
@@ -326,8 +338,7 @@
           "type": "enum__routes_v_version_geometry_source",
           "typeSchema": "public",
           "primaryKey": false,
-          "notNull": false,
-          "default": "'imported'"
+          "notNull": false
         },
         "version_source_trail_id": {
           "name": "version_source_trail_id",
@@ -340,6 +351,13 @@
           "type": "varchar",
           "primaryKey": false,
           "notNull": false
+        },
+        "version_featured": {
+          "name": "version_featured",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": false,
+          "default": false
         },
         "version_color": {
           "name": "version_color",
@@ -390,6 +408,12 @@
         },
         "version_reverse_arrow_bounds": {
           "name": "version_reverse_arrow_bounds",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "version_plan": {
+          "name": "version_plan",
           "type": "jsonb",
           "primaryKey": false,
           "notNull": false
@@ -1540,398 +1564,6 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
-    "public.attractions": {
-      "name": "attractions",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "serial",
-          "primaryKey": true,
-          "notNull": true
-        },
-        "name": {
-          "name": "name",
-          "type": "varchar",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "city": {
-          "name": "city",
-          "type": "enum_attractions_city",
-          "typeSchema": "public",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "description": {
-          "name": "description",
-          "type": "varchar",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "address": {
-          "name": "address",
-          "type": "varchar",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "latitude": {
-          "name": "latitude",
-          "type": "numeric",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "longitude": {
-          "name": "longitude",
-          "type": "numeric",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "icon": {
-          "name": "icon",
-          "type": "enum_attractions_icon",
-          "typeSchema": "public",
-          "primaryKey": false,
-          "notNull": false,
-          "default": "'pin'"
-        },
-        "updated_at": {
-          "name": "updated_at",
-          "type": "timestamp(3) with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp(3) with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        },
-        "_status": {
-          "name": "_status",
-          "type": "enum_attractions_status",
-          "typeSchema": "public",
-          "primaryKey": false,
-          "notNull": false,
-          "default": "'draft'"
-        }
-      },
-      "indexes": {
-        "attractions_city_idx": {
-          "name": "attractions_city_idx",
-          "columns": [
-            {
-              "expression": "city",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "attractions_updated_at_idx": {
-          "name": "attractions_updated_at_idx",
-          "columns": [
-            {
-              "expression": "updated_at",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "attractions_created_at_idx": {
-          "name": "attractions_created_at_idx",
-          "columns": [
-            {
-              "expression": "created_at",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "attractions__status_idx": {
-          "name": "attractions__status_idx",
-          "columns": [
-            {
-              "expression": "_status",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {},
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
-    },
-    "public._attractions_v": {
-      "name": "_attractions_v",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "serial",
-          "primaryKey": true,
-          "notNull": true
-        },
-        "parent_id": {
-          "name": "parent_id",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "version_name": {
-          "name": "version_name",
-          "type": "varchar",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "version_city": {
-          "name": "version_city",
-          "type": "enum__attractions_v_version_city",
-          "typeSchema": "public",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "version_description": {
-          "name": "version_description",
-          "type": "varchar",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "version_address": {
-          "name": "version_address",
-          "type": "varchar",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "version_latitude": {
-          "name": "version_latitude",
-          "type": "numeric",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "version_longitude": {
-          "name": "version_longitude",
-          "type": "numeric",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "version_icon": {
-          "name": "version_icon",
-          "type": "enum__attractions_v_version_icon",
-          "typeSchema": "public",
-          "primaryKey": false,
-          "notNull": false,
-          "default": "'pin'"
-        },
-        "version_updated_at": {
-          "name": "version_updated_at",
-          "type": "timestamp(3) with time zone",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "version_created_at": {
-          "name": "version_created_at",
-          "type": "timestamp(3) with time zone",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "version__status": {
-          "name": "version__status",
-          "type": "enum__attractions_v_version_status",
-          "typeSchema": "public",
-          "primaryKey": false,
-          "notNull": false,
-          "default": "'draft'"
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp(3) with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        },
-        "updated_at": {
-          "name": "updated_at",
-          "type": "timestamp(3) with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        },
-        "latest": {
-          "name": "latest",
-          "type": "boolean",
-          "primaryKey": false,
-          "notNull": false
-        }
-      },
-      "indexes": {
-        "_attractions_v_parent_idx": {
-          "name": "_attractions_v_parent_idx",
-          "columns": [
-            {
-              "expression": "parent_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "_attractions_v_version_version_city_idx": {
-          "name": "_attractions_v_version_version_city_idx",
-          "columns": [
-            {
-              "expression": "version_city",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "_attractions_v_version_version_updated_at_idx": {
-          "name": "_attractions_v_version_version_updated_at_idx",
-          "columns": [
-            {
-              "expression": "version_updated_at",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "_attractions_v_version_version_created_at_idx": {
-          "name": "_attractions_v_version_version_created_at_idx",
-          "columns": [
-            {
-              "expression": "version_created_at",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "_attractions_v_version_version__status_idx": {
-          "name": "_attractions_v_version_version__status_idx",
-          "columns": [
-            {
-              "expression": "version__status",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "_attractions_v_created_at_idx": {
-          "name": "_attractions_v_created_at_idx",
-          "columns": [
-            {
-              "expression": "created_at",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "_attractions_v_updated_at_idx": {
-          "name": "_attractions_v_updated_at_idx",
-          "columns": [
-            {
-              "expression": "updated_at",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "_attractions_v_latest_idx": {
-          "name": "_attractions_v_latest_idx",
-          "columns": [
-            {
-              "expression": "latest",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {
-        "_attractions_v_parent_id_attractions_id_fk": {
-          "name": "_attractions_v_parent_id_attractions_id_fk",
-          "tableFrom": "_attractions_v",
-          "tableTo": "attractions",
-          "columnsFrom": [
-            "parent_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
-    },
     "public.trail_areas": {
       "name": "trail_areas",
       "schema": "",
@@ -2843,12 +2475,6 @@
           "primaryKey": false,
           "notNull": false
         },
-        "attractions_id": {
-          "name": "attractions_id",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false
-        },
         "trail_areas_id": {
           "name": "trail_areas_id",
           "type": "integer",
@@ -2875,6 +2501,12 @@
         },
         "users_id": {
           "name": "users_id",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "attractions_id": {
+          "name": "attractions_id",
           "type": "integer",
           "primaryKey": false,
           "notNull": false
@@ -2946,21 +2578,6 @@
           "columns": [
             {
               "expression": "trails_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "payload_locked_documents_rels_attractions_id_idx": {
-          "name": "payload_locked_documents_rels_attractions_id_idx",
-          "columns": [
-            {
-              "expression": "attractions_id",
               "isExpression": false,
               "asc": true,
               "nulls": "last"
@@ -3045,6 +2662,21 @@
           "concurrently": false,
           "method": "btree",
           "with": {}
+        },
+        "payload_locked_documents_rels_attractions_id_idx": {
+          "name": "payload_locked_documents_rels_attractions_id_idx",
+          "columns": [
+            {
+              "expression": "attractions_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
         }
       },
       "foreignKeys": {
@@ -3080,19 +2712,6 @@
           "tableTo": "trails",
           "columnsFrom": [
             "trails_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "payload_locked_documents_rels_attractions_fk": {
-          "name": "payload_locked_documents_rels_attractions_fk",
-          "tableFrom": "payload_locked_documents_rels",
-          "tableTo": "attractions",
-          "columnsFrom": [
-            "attractions_id"
           ],
           "columnsTo": [
             "id"
@@ -3158,6 +2777,19 @@
           "tableTo": "users",
           "columnsFrom": [
             "users_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "payload_locked_documents_rels_attractions_fk": {
+          "name": "payload_locked_documents_rels_attractions_fk",
+          "tableFrom": "payload_locked_documents_rels",
+          "tableTo": "attractions",
+          "columnsFrom": [
+            "attractions_id"
           ],
           "columnsTo": [
             "id"
@@ -3480,44 +3112,40 @@
           "primaryKey": true,
           "notNull": true
         },
+        "primary_color": {
+          "name": "primary_color",
+          "type": "varchar",
+          "primaryKey": false,
+          "notNull": false,
+          "default": "'#c3f44d'"
+        },
+        "sidebar_color": {
+          "name": "sidebar_color",
+          "type": "varchar",
+          "primaryKey": false,
+          "notNull": false,
+          "default": "'#1a434e'"
+        },
+        "surface_color": {
+          "name": "surface_color",
+          "type": "varchar",
+          "primaryKey": false,
+          "notNull": false,
+          "default": "'#ffffff'"
+        },
+        "text_color": {
+          "name": "text_color",
+          "type": "varchar",
+          "primaryKey": false,
+          "notNull": false,
+          "default": "'#1a434e'"
+        },
         "accent_color": {
           "name": "accent_color",
           "type": "varchar",
           "primaryKey": false,
-          "notNull": false
-        },
-        "deep_color": {
-          "name": "deep_color",
-          "type": "varchar",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "neutral_tint": {
-          "name": "neutral_tint",
-          "type": "enum_theme_neutral_tint",
-          "typeSchema": "public",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "corner_style": {
-          "name": "corner_style",
-          "type": "enum_theme_corner_style",
-          "typeSchema": "public",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "font_family": {
-          "name": "font_family",
-          "type": "enum_theme_font_family",
-          "typeSchema": "public",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "custom_css": {
-          "name": "custom_css",
-          "type": "varchar",
-          "primaryKey": false,
-          "notNull": false
+          "notNull": false,
+          "default": "'#a5d730'"
         },
         "updated_at": {
           "name": "updated_at",
@@ -3534,6 +3162,398 @@
       },
       "indexes": {},
       "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.attractions": {
+      "name": "attractions",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "serial",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "name": {
+          "name": "name",
+          "type": "varchar",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "city": {
+          "name": "city",
+          "type": "enum_attractions_city",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "description": {
+          "name": "description",
+          "type": "varchar",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "address": {
+          "name": "address",
+          "type": "varchar",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "latitude": {
+          "name": "latitude",
+          "type": "numeric",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "longitude": {
+          "name": "longitude",
+          "type": "numeric",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "icon": {
+          "name": "icon",
+          "type": "enum_attractions_icon",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": false,
+          "default": "'pin'"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp(3) with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp(3) with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "_status": {
+          "name": "_status",
+          "type": "enum_attractions_status",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": false,
+          "default": "'draft'"
+        }
+      },
+      "indexes": {
+        "attractions_city_idx": {
+          "name": "attractions_city_idx",
+          "columns": [
+            {
+              "expression": "city",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "attractions_updated_at_idx": {
+          "name": "attractions_updated_at_idx",
+          "columns": [
+            {
+              "expression": "updated_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "attractions_created_at_idx": {
+          "name": "attractions_created_at_idx",
+          "columns": [
+            {
+              "expression": "created_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "attractions__status_idx": {
+          "name": "attractions__status_idx",
+          "columns": [
+            {
+              "expression": "_status",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public._attractions_v": {
+      "name": "_attractions_v",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "serial",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "parent_id": {
+          "name": "parent_id",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "version_name": {
+          "name": "version_name",
+          "type": "varchar",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "version_city": {
+          "name": "version_city",
+          "type": "enum__attractions_v_version_city",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "version_description": {
+          "name": "version_description",
+          "type": "varchar",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "version_address": {
+          "name": "version_address",
+          "type": "varchar",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "version_latitude": {
+          "name": "version_latitude",
+          "type": "numeric",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "version_longitude": {
+          "name": "version_longitude",
+          "type": "numeric",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "version_icon": {
+          "name": "version_icon",
+          "type": "enum__attractions_v_version_icon",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": false,
+          "default": "'pin'"
+        },
+        "version_updated_at": {
+          "name": "version_updated_at",
+          "type": "timestamp(3) with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "version_created_at": {
+          "name": "version_created_at",
+          "type": "timestamp(3) with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "version__status": {
+          "name": "version__status",
+          "type": "enum__attractions_v_version_status",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": false,
+          "default": "'draft'"
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp(3) with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp(3) with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "latest": {
+          "name": "latest",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {
+        "_attractions_v_parent_idx": {
+          "name": "_attractions_v_parent_idx",
+          "columns": [
+            {
+              "expression": "parent_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "_attractions_v_version_version_city_idx": {
+          "name": "_attractions_v_version_version_city_idx",
+          "columns": [
+            {
+              "expression": "version_city",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "_attractions_v_version_version_updated_at_idx": {
+          "name": "_attractions_v_version_version_updated_at_idx",
+          "columns": [
+            {
+              "expression": "version_updated_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "_attractions_v_version_version_created_at_idx": {
+          "name": "_attractions_v_version_version_created_at_idx",
+          "columns": [
+            {
+              "expression": "version_created_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "_attractions_v_version_version__status_idx": {
+          "name": "_attractions_v_version_version__status_idx",
+          "columns": [
+            {
+              "expression": "version__status",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "_attractions_v_created_at_idx": {
+          "name": "_attractions_v_created_at_idx",
+          "columns": [
+            {
+              "expression": "created_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "_attractions_v_updated_at_idx": {
+          "name": "_attractions_v_updated_at_idx",
+          "columns": [
+            {
+              "expression": "updated_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "_attractions_v_latest_idx": {
+          "name": "_attractions_v_latest_idx",
+          "columns": [
+            {
+              "expression": "latest",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "_attractions_v_parent_id_attractions_id_fk": {
+          "name": "_attractions_v_parent_id_attractions_id_fk",
+          "tableFrom": "_attractions_v",
+          "tableTo": "attractions",
+          "columnsFrom": [
+            "parent_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        }
+      },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "policies": {},
@@ -3564,6 +3584,8 @@
       "name": "enum_routes_geometry_source",
       "schema": "public",
       "values": [
+        "drawn",
+        "composed",
         "imported",
         "trail",
         "studio"
@@ -3599,6 +3621,8 @@
       "name": "enum__routes_v_version_geometry_source",
       "schema": "public",
       "values": [
+        "drawn",
+        "composed",
         "imported",
         "trail",
         "studio"
@@ -3660,6 +3684,45 @@
       "values": [
         "draft",
         "published"
+      ]
+    },
+    "public.enum_trail_areas_city": {
+      "name": "enum_trail_areas_city",
+      "schema": "public",
+      "values": [
+        "chattanooga",
+        "bend"
+      ]
+    },
+    "public.enum_trail_kinds_icon": {
+      "name": "enum_trail_kinds_icon",
+      "schema": "public",
+      "values": [
+        "mountain",
+        "route"
+      ]
+    },
+    "public.enum_organizations_city": {
+      "name": "enum_organizations_city",
+      "schema": "public",
+      "values": [
+        "chattanooga",
+        "bend"
+      ]
+    },
+    "public.enum_users_role": {
+      "name": "enum_users_role",
+      "schema": "public",
+      "values": [
+        "admin"
+      ]
+    },
+    "public.enum_users_city": {
+      "name": "enum_users_city",
+      "schema": "public",
+      "values": [
+        "chattanooga",
+        "bend"
       ]
     },
     "public.enum_attractions_city": {
@@ -3739,72 +3802,6 @@
         "draft",
         "published"
       ]
-    },
-    "public.enum_trail_areas_city": {
-      "name": "enum_trail_areas_city",
-      "schema": "public",
-      "values": [
-        "chattanooga",
-        "bend"
-      ]
-    },
-    "public.enum_trail_kinds_icon": {
-      "name": "enum_trail_kinds_icon",
-      "schema": "public",
-      "values": [
-        "mountain",
-        "route"
-      ]
-    },
-    "public.enum_organizations_city": {
-      "name": "enum_organizations_city",
-      "schema": "public",
-      "values": [
-        "chattanooga",
-        "bend"
-      ]
-    },
-    "public.enum_users_role": {
-      "name": "enum_users_role",
-      "schema": "public",
-      "values": [
-        "admin"
-      ]
-    },
-    "public.enum_users_city": {
-      "name": "enum_users_city",
-      "schema": "public",
-      "values": [
-        "chattanooga",
-        "bend"
-      ]
-    },
-    "public.enum_theme_neutral_tint": {
-      "name": "enum_theme_neutral_tint",
-      "schema": "public",
-      "values": [
-        "cool",
-        "neutral",
-        "warm"
-      ]
-    },
-    "public.enum_theme_corner_style": {
-      "name": "enum_theme_corner_style",
-      "schema": "public",
-      "values": [
-        "sharp",
-        "soft",
-        "round"
-      ]
-    },
-    "public.enum_theme_font_family": {
-      "name": "enum_theme_font_family",
-      "schema": "public",
-      "values": [
-        "geist",
-        "system",
-        "serif"
-      ]
     }
   },
   "schemas": {},
@@ -3818,5 +3815,5 @@
     "columns": {}
   },
   "id": "8e1c29b1-9b21-4e92-820d-8c9d2b586604",
-  "prevId": "00000000-0000-0000-0000-000000000000"
+  "prevId": "cc367933-cce1-45b6-a09c-0509bd1c4334"
 }

@@ -7,13 +7,17 @@
  * The tile set covers the greater Chattanooga area at z13 (256px, ~16m/pixel).
  */
 
+import type { DemEncoding } from '@/config/map-provider';
 import {
   TERRAIN_TILE_SIZE as TILE_SIZE,
-  decodeTerrainRgb,
+  decodeElevationMeters,
   lngLatToTilePixel,
-} from './terrain-rgb';
+} from './elevation-tiles';
 
 const TILE_ZOOM = 13;
+// A property of the checked-in files, not of the city's map provider: they
+// were cut from Mapbox Terrain-RGB, and stay that way until regenerated.
+const TILE_ENCODING: DemEncoding = 'mapbox';
 
 // Cache loaded tile image data to avoid re-fetching
 const tileCache = new Map<string, ImageData | null>();
@@ -63,10 +67,11 @@ export async function getElevation(
   if (!tile) return null;
 
   const idx = (py * TILE_SIZE + px) * 4;
-  return decodeTerrainRgb(
+  return decodeElevationMeters(
     tile.data[idx],
     tile.data[idx + 1],
     tile.data[idx + 2],
+    TILE_ENCODING,
   );
 }
 
@@ -115,10 +120,11 @@ export async function correctElevations<
     let key: string;
     if (tile) {
       const idx = (py * TILE_SIZE + px) * 4;
-      const demAlt = decodeTerrainRgb(
+      const demAlt = decodeElevationMeters(
         tile.data[idx],
         tile.data[idx + 1],
         tile.data[idx + 2],
+        TILE_ENCODING,
       );
       fixed = { ...p, altitude: demAlt };
       key = `${x}/${y}/${px}/${py}`;
