@@ -262,15 +262,16 @@ export function downsampleStops(
 // Profile data cache to avoid refetching on revisit
 const profileCache = new Map<string, ElevationProfileData>();
 
-function gpxExport(profile: ElevationProfileData): ExportFile {
+/**
+ * `name` is the title the pane shows, not `profile.trail`: a stored profile
+ * carries the trail's `trailName` key, which stops matching what riders see
+ * once a curator renames the trail.
+ */
+function gpxExport(profile: ElevationProfileData, name: string): ExportFile {
   return {
-    filename: `${slugify(profile.trail)}.gpx`,
+    filename: `${slugify(name)}.gpx`,
     mimeType: 'application/gpx+xml',
-    content: buildProfileGpx(
-      profile.trail,
-      profile.profile,
-      profile.geometryGapDetails,
-    ),
+    content: buildProfileGpx(name, profile.profile, profile.geometryGapDetails),
   };
 }
 
@@ -482,6 +483,7 @@ export function ElevationProfile() {
   if (!hasProfile || !profile) return null;
 
   const points = profile.profile;
+  const title = trailLabel ?? profile.trail;
 
   // Mountain icon toggle button (visible when collapsed)
   if (collapsed) {
@@ -521,11 +523,11 @@ export function ElevationProfile() {
               onClick={() => setRidesPanelOpen(true)}
               className="block min-h-12 max-w-full cursor-pointer truncate text-left text-sm font-semibold text-blue-600 hover:text-blue-700 hover:underline"
             >
-              {trailLabel}
+              {title}
             </button>
           ) : (
             <span className="block truncate text-sm font-semibold text-gray-800">
-              {trailLabel}
+              {title}
             </span>
           )}
           {!isShowingActions && (
@@ -593,7 +595,9 @@ export function ElevationProfile() {
             type="button"
             className={PANE_ACTION_CLASS}
             onClick={async () => {
-              if ((await share.exportFile(gpxExport(profile))) === 'failed') {
+              if (
+                (await share.exportFile(gpxExport(profile, title))) === 'failed'
+              ) {
                 dispatchMapEvent(MAP_EVENTS.TOAST, {
                   message: 'Could not export GPX',
                 });
@@ -647,7 +651,7 @@ export function ElevationProfile() {
               points={points}
               gradeColors={gradeColors}
               profile={profile}
-              trailLabel={trailLabel ?? profile.trail}
+              trailLabel={title}
               chart={chart}
               chartWidth={chartWidth}
               svgRef={svgRef}

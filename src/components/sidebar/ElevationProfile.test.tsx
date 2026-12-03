@@ -27,6 +27,8 @@ import {
 } from '@/data/trail-source';
 import { mapSelectionHarness } from '@/test/map-selection';
 import { getLayout, initLayout } from '@/hooks/useLayout';
+import { PlatformProvider } from '@/platform/context';
+import type { ExportFile, PlatformServices } from '@/platform/types';
 import { MAP_EVENTS } from '@/events';
 import type { RecordedRide } from '@/data/ride';
 
@@ -575,7 +577,7 @@ describe('ElevationProfile selection source', () => {
     });
   });
 
-  it('titles a curated trail by its display name, not its trail name', async () => {
+  it('names a curated trail by its display name in the title and GPX export', async () => {
     // Renaming a saved trail in the admin changes `trailName` alone, so the
     // two routinely differ; the sidebar shows `displayName` and the pane must
     // agree with it.
@@ -608,8 +610,19 @@ describe('ElevationProfile selection source', () => {
       json: async () => stored,
     } as Response);
 
+    const exportFile = vi.fn(
+      async (_file: ExportFile) => 'downloaded' as const,
+    );
+    const services = {
+      share: { exportFile },
+    } as unknown as PlatformServices;
+
     try {
-      render(<ElevationProfile />);
+      render(
+        <PlatformProvider services={services}>
+          <ElevationProfile />
+        </PlatformProvider>,
+      );
       selection.select({ kind: 'trail', trailName: 'Raw GIS Name' });
 
       expect(await screen.findByText('Rider Facing Name')).toBeInTheDocument();
@@ -623,6 +636,15 @@ describe('ElevationProfile selection source', () => {
         '/api/map/elevation/raw-gis-name?city=chattanooga',
         expect.anything(),
       );
+
+      // The stored profile still says "Raw GIS Name"; the export must not.
+      fireEvent.click(screen.getByRole('button', { name: 'Actions' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Download GPX' }));
+      await waitFor(() => expect(exportFile).toHaveBeenCalledOnce());
+      const [file] = exportFile.mock.calls[0];
+      expect(file.filename).toBe('rider-facing-name.gpx');
+      expect(file.content).toContain('<name>Rider Facing Name</name>');
+      expect(file.content).not.toContain('Raw GIS Name');
     } finally {
       setMountainBikeTrails(checkedInTrails);
     }
