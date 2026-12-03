@@ -106,12 +106,12 @@ const PAUSE_FLY_MS = 5000;
 const PAUSE_GESTURE_MS = 10000;
 
 // Initialize Mapbox access token from config
-mapboxgl.accessToken = mapConfig.mapbox.accessToken;
+mapboxgl.accessToken = mapConfig.provider.accessToken;
 
 // NEXT_PUBLIC_* values are inlined at build time, so a deployment built before
 // the variable was set stays broken until it is rebuilt — no amount of fixing
 // the dashboard changes an existing build.
-const hasMapboxToken = Boolean(mapConfig.mapbox.accessToken);
+const hasMapboxToken = Boolean(mapConfig.provider.accessToken);
 
 if (!hasMapboxToken) {
   console.warn(
@@ -578,10 +578,10 @@ const MapboxMap = memo(function MapboxMap({
         coordinates = [longitude, latitude];
       }
       // If we have an address, geocode it
-      else if (location.address && mapboxgl.accessToken) {
+      else if (location.address && mapConfig.provider.accessToken) {
         coordinates = await geocodeAddress(
           location.address,
-          mapboxgl.accessToken,
+          mapConfig.provider,
         );
       }
 
@@ -802,8 +802,7 @@ const MapboxMap = memo(function MapboxMap({
               : !inlineBikeRouteIds);
           const [mapStyle, routeCollection] = await Promise.all([
             loadOptimizedMapStyle(
-              mapConfig.mapbox.styleUrl,
-              mapConfig.mapbox.accessToken,
+              mapConfig.provider,
               canPruneStudioRoutes,
               styleRequestController.signal,
             ),

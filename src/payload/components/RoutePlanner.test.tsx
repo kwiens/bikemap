@@ -29,11 +29,17 @@ vi.mock('@payloadcms/ui', () => ({
     value: path === 'plan' ? mocks.plan : path === 'city' ? 'bend' : '#2563EB',
   }),
 }));
-vi.mock('@/config/map.config', () => ({
-  mapConfig: { mapbox: { accessToken: 'test' }, defaultView: { zoom: 10 } },
-  cityConfigs: { bend: { defaultView: { zoom: 10 } } },
-  isCityId: (value: unknown) => value === 'bend',
-}));
+vi.mock('@/config/map.config', async () => {
+  const { mapboxProvider } = await import('@/config/map-provider');
+  return {
+    mapConfig: {
+      provider: { ...mapboxProvider(), accessToken: 'test' },
+      defaultView: { zoom: 10 },
+    },
+    cityConfigs: { bend: { defaultView: { zoom: 10 } } },
+    isCityId: (value: unknown) => value === 'bend',
+  };
+});
 vi.mock('./editor-map', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./editor-map')>()),
   createEditorMap: vi.fn(() => ({

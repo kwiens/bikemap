@@ -2,6 +2,8 @@ import type * as GeoJSON from 'geojson';
 import mapboxgl from 'mapbox-gl';
 import type { BikeRoute, MountainBikeTrail } from '@/data/geo_data';
 import { mountainBikeConfig } from '@/data/geo_data';
+import { fillUrlTemplate, type MapProviderConfig } from '@/config/map-provider';
+import { mapConfig } from '@/config/map.config';
 import { regionOf } from '@/data/trail-region';
 import {
   getMountainBikeTrails,
@@ -192,17 +194,17 @@ export function removeStrayTrailDataFromStyle(
 
 /** Fetch the optimized Studio style once and prune data unused by this city. */
 export async function loadOptimizedMapStyle(
-  styleUrl: string,
-  accessToken: string,
+  provider: Pick<MapProviderConfig, 'accessToken' | 'styleApiUrl' | 'styleUrl'>,
   pruneStudioRoutes: boolean,
   signal?: AbortSignal,
 ): Promise<mapboxgl.StyleSpecification | string> {
+  const { accessToken, styleApiUrl, styleUrl } = provider;
   const match = /^mapbox:\/\/styles\/([^/]+)\/([^?]+)/.exec(styleUrl);
   if (!match) return styleUrl;
 
   const [, owner, styleId] = match;
   const apiUrl = new URL(
-    `https://api.mapbox.com/styles/v1/${owner}/${styleId}${new URL(styleUrl).search}`,
+    `${styleApiUrl}/${owner}/${styleId}${new URL(styleUrl).search}`,
   );
   apiUrl.searchParams.set('optimize', 'true');
   apiUrl.searchParams.set('access_token', accessToken);
@@ -1177,7 +1179,6 @@ export function osmTrailAtPoint(
     typeof props.name === 'string' && props.name.trim()
       ? props.name.trim()
       : 'Unnamed trail';
-  const token = mapboxgl.accessToken ?? '';
   return {
     lines,
     async loadProfile() {
@@ -1189,7 +1190,7 @@ export function osmTrailAtPoint(
       const profile = await buildOsmElevationProfile(
         lines,
         name,
-        token,
+        mapConfig.provider,
         precomputed,
       );
       return profile ? { ...profile, osm: osmTrailDetails(props) } : null;
@@ -1576,11 +1577,14 @@ export function detectTrailAtPoint(
 // Geocoding utility
 export async function geocodeAddress(
   address: string,
-  accessToken: string,
+  provider: Pick<MapProviderConfig, 'accessToken' | 'geocoderUrl'>,
 ): Promise<[number, number] | null> {
   try {
     const response = await fetch(
-      `https://api.mapbox.com/geocoding/v5/mapbox.places/${encodeURIComponent(address)}.json?access_token=${accessToken}&limit=1`,
+      fillUrlTemplate(provider.geocoderUrl, {
+        accessToken: provider.accessToken,
+        query: address,
+      }),
     );
 
     if (!response.ok) {

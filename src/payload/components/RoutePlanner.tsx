@@ -324,7 +324,7 @@ export function RoutePlanner({
     if (
       !containerRef.current ||
       mapRef.current ||
-      !mapConfig.mapbox.accessToken
+      !mapConfig.provider.accessToken
     ) {
       return;
     }
@@ -458,7 +458,7 @@ export function RoutePlanner({
     routing > 0 ? 0 : plan.legs.filter((leg) => leg.isUnrouted).length;
   const editable = !readOnly;
 
-  if (!mapConfig.mapbox.accessToken) {
+  if (!mapConfig.provider.accessToken) {
     return (
       <div className="field-type">
         <p>

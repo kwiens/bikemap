@@ -379,6 +379,7 @@ def get_elevation_ft(lng, lat):
 
     img = fetch_terrain_tile(tx, ty)
     r, g, b = img.getpixel((px, py))[:3]
+    # Same formula as decodeElevationMeters (src/utils/elevation-tiles.ts); change both.
     elev_m = -10000 + ((r * 256 * 256 + g * 256 + b) * 0.1)
     return round(elev_m * METERS_TO_FEET)
 
