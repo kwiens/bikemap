@@ -1,6 +1,5 @@
 /** @vitest-environment jsdom */
 
-import React from 'react';
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { act, render, cleanup, screen } from '@testing-library/react';
 import { faMountain, faRoute } from '@fortawesome/free-solid-svg-icons';
