@@ -30,6 +30,11 @@ export default buildConfig({
     meta: {
       titleSuffix: '— Open Bike Map',
     },
+    // Payload's 4 s default is easy to miss after a save, especially when a
+    // second toast stacks on top of "Updated successfully".
+    toast: {
+      duration: 5000,
+    },
     components: {
       // Rendered above Payload's collection cards rather than replacing the
       // dashboard, so the default way of reaching a collection still works —
