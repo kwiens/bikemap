@@ -272,24 +272,27 @@ export async function sampleTerrain(
  * If the vertices cannot fit, elevation is unavailable for the whole trail;
  * no part is silently discarded to make room for another.
  *
- * Returns one entry per part that yielded terrain (parts that read nothing are
- * dropped), or null when nothing could be read at all.
+ * Returns one entry per part, in the order given, so a caller can tell which
+ * part each came from; a part too short to draw, or that read no terrain, is
+ * null. Returns null when nothing could be read at all.
  */
 export async function sampleTerrainParts(
   parts: [number, number][][],
   token: string,
   maxSamples: number = MAX_SAMPLES,
-): Promise<TerrainPoint[][] | null> {
+): Promise<(TerrainPoint[] | null)[] | null> {
   if (!validSampleBudget(maxSamples) || !token) {
     return null;
   }
-  const usable = parts.filter((part) => part.length >= 2);
-  const vertices = usable.reduce((sum, part) => sum + part.length, 0);
+  const usable = parts
+    .map((part, index) => ({ index, part }))
+    .filter(({ part }) => part.length >= 2);
+  const vertices = usable.reduce((sum, { part }) => sum + part.length, 0);
   if (usable.length === 0 || vertices > maxSamples) {
     return null;
   }
 
-  const lengths = usable.map((part) => lengthMeters([part]));
+  const lengths = usable.map(({ part }) => lengthMeters([part]));
   const total = lengths.reduce((sum, meters) => sum + meters, 0);
   if (!Number.isFinite(total)) {
     return null;
@@ -298,8 +301,8 @@ export async function sampleTerrainParts(
   let cumulativeShare = 0;
   let allocated = 0;
 
-  const sampled: TerrainPoint[][] = [];
-  for (const [index, part] of usable.entries()) {
+  const sampled: (TerrainPoint[] | null)[] = parts.map(() => null);
+  for (const [index, { index: partIndex, part }] of usable.entries()) {
     const share = total > 0 ? lengths[index] / total : 1 / usable.length;
     // Reserve all original vertices across all parts first. Otherwise giving
     // every short part a minimum of two can overrun the whole-trail budget.
@@ -310,11 +313,8 @@ export async function sampleTerrainParts(
         : Math.min(spare, Math.floor(spare * cumulativeShare));
     const extra = target - allocated;
     allocated = target;
-    const points = await sampleTerrain(part, token, part.length + extra);
-    if (points) {
-      sampled.push(points);
-    }
+    sampled[partIndex] = await sampleTerrain(part, token, part.length + extra);
   }
 
-  return sampled.length > 0 ? sampled : null;
+  return sampled.some((points) => points !== null) ? sampled : null;
 }

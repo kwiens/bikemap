@@ -7,6 +7,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock('next/cache', () => ({ revalidateTag: mocks.revalidateTag }));
 
 const {
+  DEFER_PUBLIC_TRAIL_CACHE_EXPIRY,
   invalidatePublicTrailDataAfterChange,
   invalidatePublicTrailDataAfterDelete,
   invalidatePublicTrailSummariesAfterChange,
@@ -15,8 +16,9 @@ const {
   PUBLIC_TRAIL_SUMMARIES_CACHE_TAG,
 } = await import('./public-trails');
 
-function hookArguments() {
+function hookArguments(context: Record<string, unknown> = {}) {
   return {
+    context,
     doc: { id: 1 },
     req: {
       payload: {
@@ -67,5 +69,32 @@ describe('public trail cache hooks', () => {
 
     expect(invalidatePublicTrailDataAfterChange(args as never)).toBe(args.doc);
     expect(args.req.payload.logger.warn).toHaveBeenCalledOnce();
+  });
+
+  it('leaves the cache to the caller when a write defers it', () => {
+    const args = hookArguments({ [DEFER_PUBLIC_TRAIL_CACHE_EXPIRY]: true });
+
+    expect(invalidatePublicTrailDataAfterChange(args as never)).toBe(args.doc);
+    expect(mocks.revalidateTag).not.toHaveBeenCalled();
+    expect(args.req.payload.logger.warn).not.toHaveBeenCalled();
+  });
+
+  it('reports a script saving outside Next once, not once per row', () => {
+    mocks.revalidateTag.mockImplementation(() => {
+      throw new Error(
+        'Invariant: static generation store missing in revalidateTag public-trail-summaries',
+      );
+    });
+    const rows = [hookArguments(), hookArguments(), hookArguments()];
+
+    for (const args of rows) {
+      invalidatePublicTrailDataAfterChange(args as never);
+    }
+
+    const warnings = rows.flatMap(
+      (args) => args.req.payload.logger.warn.mock.calls,
+    );
+    expect(warnings).toHaveLength(1);
+    expect(String(warnings[0][0])).toMatch(/cache:expire-trails/);
   });
 });

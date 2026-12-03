@@ -7,7 +7,7 @@ import {
 } from '@/data/mountain-bike-trails';
 import { lengthMeters } from '@/payload/osm/assemble';
 import {
-  elevationSections,
+  elevationLayout,
   MIN_ELEVATION_PART_METERS,
 } from '@/payload/osm/elevation-sections';
 import { parseElevationProfile } from '@/utils/elevation-profile';
@@ -233,7 +233,8 @@ describe('Chattanooga trail import geometry', () => {
       }
       expect(profile.profile.length).toBeGreaterThan(1);
       expect(profile.geometryGapDetails ?? []).toHaveLength(
-        elevationSections(feature?.geometry.coordinates ?? []).length - 1,
+        elevationLayout(feature?.geometry.coordinates ?? []).sections.length -
+          1,
       );
       expect(Number((profile.distance / 5280).toFixed(2))).toBe(
         measurement?.distance,
@@ -243,8 +244,9 @@ describe('Chattanooga trail import geometry', () => {
       expect(Math.round(profile.max)).toBe(measurement?.elevationMax);
       expect(Math.round(profile.min)).toBe(measurement?.elevationMin);
 
+      // Every part is in the profile: on the chart, or in its branches.
       const profileCoordinates = new Set(
-        profile.profile.map(
+        [...profile.profile, ...(profile.branches ?? []).flat()].map(
           ([, , longitude, latitude]) => `${longitude},${latitude}`,
         ),
       );

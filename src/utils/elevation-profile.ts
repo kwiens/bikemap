@@ -40,7 +40,12 @@ export function parseElevationProfile(value: unknown): ElevationProfile | null {
     !profile.profile.every(isProfilePoint) ||
     (profile.geometryGapDetails !== undefined &&
       (!Array.isArray(profile.geometryGapDetails) ||
-        !profile.geometryGapDetails.every(isGapDetail)))
+        !profile.geometryGapDetails.every(isGapDetail))) ||
+    (profile.branches !== undefined &&
+      (!Array.isArray(profile.branches) ||
+        !profile.branches.every(
+          (branch) => Array.isArray(branch) && branch.every(isProfilePoint),
+        )))
   ) {
     return null;
   }
@@ -57,7 +62,11 @@ export function measurementsFromElevationProfile(
   let east = Number.NEGATIVE_INFINITY;
   let north = Number.NEGATIVE_INFINITY;
 
-  for (const [, , longitude, latitude] of profile.profile) {
+  // Branches are off the chart but still trail, so they count toward bounds.
+  for (const [, , longitude, latitude] of [
+    ...profile.profile,
+    ...(profile.branches ?? []).flat(),
+  ]) {
     west = Math.min(west, longitude);
     south = Math.min(south, latitude);
     east = Math.max(east, longitude);

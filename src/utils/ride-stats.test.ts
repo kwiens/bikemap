@@ -10,7 +10,9 @@ import {
   computeRideStats,
   rideToElevationProfile,
   pointsToElevationProfile,
+  profileLine,
 } from './ride-stats';
+import { FEET_PER_METER } from './format';
 
 function makePoint(overrides?: Partial<RidePoint>): RidePoint {
   return {
@@ -609,5 +611,26 @@ describe('rideToElevationProfile', () => {
       expect(e).toBeGreaterThan(300);
       expect(e).toBeLessThan(400);
     }
+  });
+});
+
+describe('profileLine', () => {
+  it('keeps a short line its shape instead of averaging it flat', () => {
+    // Four samples are fewer than the smoothing window. A one-sided window
+    // collapsed every one of them to their mean, so a short piece meeting a
+    // longer one charted as a flat line with a step at the seam.
+    const line = profileLine(
+      [100, 110, 120, 130].map((altitude, index) => ({
+        altitude,
+        lat: 35,
+        lng: -85 + index * 0.0002,
+      })),
+    );
+
+    expect(line.map(([, elevationFt]) => elevationFt / FEET_PER_METER)).toEqual(
+      [100, 110, 120, 130].map((meters) => expect.closeTo(meters, 6)),
+    );
+    expect(line[0][0]).toBe(0);
+    expect(line[3][0]).toBeGreaterThan(line[2][0]);
   });
 });

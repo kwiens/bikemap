@@ -271,7 +271,12 @@ function gpxExport(profile: ElevationProfileData, name: string): ExportFile {
   return {
     filename: `${slugify(name)}.gpx`,
     mimeType: 'application/gpx+xml',
-    content: buildProfileGpx(name, profile.profile, profile.geometryGapDetails),
+    content: buildProfileGpx(
+      name,
+      profile.profile,
+      profile.geometryGapDetails,
+      profile.branches,
+    ),
   };
 }
 
