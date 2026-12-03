@@ -10,7 +10,7 @@ export interface StoredRoute {
   color?: null | string;
   defaultWidth?: null | number;
   description?: null | string;
-  directional?: null | boolean;
+  isDirectional?: null | boolean;
   distance?: null | number;
   geom?: null | unknown;
   geometrySource?: null | RouteGeometrySource;
@@ -92,7 +92,7 @@ export function publicBikeRoutes(
         distance: trail?.distance ?? route.distance ?? 0,
         geometrySource: route.geometrySource ?? 'imported',
         ...(route.kind ? { kind: route.kind } : {}),
-        ...(route.directional ? { directional: true } : {}),
+        ...(route.isDirectional ? { isDirectional: true } : {}),
         ...(route.reverseDirection ? { reverseDirection: true } : {}),
         ...(boundsFor(trail?.bounds ?? route.bounds)
           ? { defaultBounds: boundsFor(trail?.bounds ?? route.bounds) }

@@ -12,7 +12,7 @@ export interface BikeRoute {
   defaultWidth: number; // Default line width
   opacity: number; // Line opacity (0-1)
   distance: number; // Route distance in miles
-  directional?: boolean; // Show arrows when this route is selected
+  isDirectional?: boolean; // Show arrows when this route is selected
   reverseDirection?: boolean; // Flip arrow direction on this route
   reverseArrowBounds?: [number, number, number, number][]; // Flip arrow geometry within [swLng, swLat, neLng, neLat]
   defaultBounds?: [number, number, number, number]; // [swLng, swLat, neLng, neLat] fallback
@@ -35,7 +35,7 @@ export const bikeRoutes: BikeRoute[] = [
     opacity: 1.0,
     kind: 'ride',
     distance: 7.7,
-    directional: true,
+    isDirectional: true,
     reverseDirection: true,
     // The source geometry reverses direction around the 5th/Lookout half of
     // the downtown rectangle. Flip those two legs before applying the
@@ -57,7 +57,7 @@ export const bikeRoutes: BikeRoute[] = [
     opacity: 1.0,
     kind: 'ride',
     distance: 5.4,
-    directional: true,
+    isDirectional: true,
     defaultBounds: [-85.307614, 35.037548, -85.281097, 35.061733],
   },
   {
@@ -95,7 +95,7 @@ export const bikeRoutes: BikeRoute[] = [
     opacity: 1.0,
     kind: 'ride',
     distance: 6.5,
-    directional: true,
+    isDirectional: true,
     defaultBounds: [-85.320807, 35.060177, -85.300536, 35.089277],
   },
   {
@@ -108,7 +108,7 @@ export const bikeRoutes: BikeRoute[] = [
     opacity: 1.0,
     kind: 'ride',
     distance: 2.3,
-    directional: true,
+    isDirectional: true,
     defaultBounds: [-85.333107, 35.052837, -85.305119, 35.062845],
   },
 ];

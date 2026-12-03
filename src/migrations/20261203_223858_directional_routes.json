@@ -86,8 +86,8 @@
           "primaryKey": false,
           "notNull": false
         },
-        "directional": {
-          "name": "directional",
+        "is_directional": {
+          "name": "is_directional",
           "type": "boolean",
           "primaryKey": false,
           "notNull": false,
@@ -368,8 +368,8 @@
           "primaryKey": false,
           "notNull": false
         },
-        "version_directional": {
-          "name": "version_directional",
+        "version_is_directional": {
+          "name": "version_is_directional",
           "type": "boolean",
           "primaryKey": false,
           "notNull": false,

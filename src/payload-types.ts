@@ -173,7 +173,7 @@ export interface Route {
   /**
    * Show arrows when the route is selected on the map.
    */
-  directional?: boolean | null;
+  isDirectional?: boolean | null;
   reverseDirection?: boolean | null;
   /**
    * [west, south, east, north] bounds.
@@ -643,7 +643,7 @@ export interface RoutesSelect<T extends boolean = true> {
   defaultWidth?: T;
   opacity?: T;
   distance?: T;
-  directional?: T;
+  isDirectional?: T;
   reverseDirection?: T;
   bounds?: T;
   reverseArrowBounds?: T;

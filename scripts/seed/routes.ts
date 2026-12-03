@@ -78,7 +78,7 @@ export async function upsertImportedRoute(
 
   await payload.create({
     collection: 'routes',
-    data: { ...data, directional: route.directional ?? false },
+    data: { ...data, isDirectional: route.isDirectional ?? false },
   });
   return 'created';
 }
@@ -129,7 +129,7 @@ export async function upsertStudioRoute(
 
   await payload.create({
     collection: 'routes',
-    data: { ...data, directional: route.directional ?? false },
+    data: { ...data, isDirectional: route.isDirectional ?? false },
   });
   return 'created';
 }

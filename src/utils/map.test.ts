@@ -346,7 +346,7 @@ describe('Mapbox Geo Integration', () => {
       defaultWidth: 8,
       opacity: 1,
       distance: 5,
-      directional: true,
+      isDirectional: true,
     };
 
     it('should build a filtered GeoJSON source for vector route arrows', () => {
@@ -512,13 +512,13 @@ describe('Mapbox Geo Integration', () => {
     });
 
     it.each([undefined, false])(
-      'skips arrows when directional is %s',
-      (directional) => {
+      'skips arrows when isDirectional is %s',
+      (isDirectional) => {
         const mockMap = {
           querySourceFeatures: vi.fn(),
         } as unknown as mapboxgl.Map;
 
-        syncRouteArrowLayer(mockMap, { ...route, directional }, {
+        syncRouteArrowLayer(mockMap, { ...route, isDirectional }, {
           id: route.id,
           type: 'line',
           source: 'composite',

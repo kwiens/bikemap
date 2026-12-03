@@ -38,7 +38,7 @@ export async function getCityRoutes(city: CityId): Promise<CityRouteData> {
         color: true,
         defaultWidth: true,
         description: true,
-        directional: true,
+        isDirectional: true,
         distance: true,
         geom: true,
         geometrySource: true,

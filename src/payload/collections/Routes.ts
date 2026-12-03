@@ -185,7 +185,7 @@ export const Routes: CollectionConfig = {
       type: 'row',
       fields: [
         {
-          name: 'directional',
+          name: 'isDirectional',
           label: 'Directional',
           type: 'checkbox',
           defaultValue: false,
