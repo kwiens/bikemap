@@ -20,6 +20,11 @@ import {
 } from './ElevationProfile';
 import { EmbedProvider } from '@/components/EmbedContext';
 import type { ElevationProfile as ElevationProfileData } from '@/data/geo_data';
+import type { MountainBikeTrail } from '@/data/mountain-bike-trails';
+import {
+  getMountainBikeTrails,
+  setMountainBikeTrails,
+} from '@/data/trail-source';
 import { mapSelectionHarness } from '@/test/map-selection';
 import { getLayout, initLayout } from '@/hooks/useLayout';
 import { MAP_EVENTS } from '@/events';
@@ -568,6 +573,59 @@ describe('ElevationProfile selection source', () => {
       );
       expect(screen.getByText('+123 ft climbing')).toBeInTheDocument();
     });
+  });
+
+  it('titles a curated trail by its display name, not its trail name', async () => {
+    // Renaming a saved trail in the admin changes `trailName` alone, so the
+    // two routinely differ; the sidebar shows `displayName` and the pane must
+    // agree with it.
+    const checkedInTrails = getMountainBikeTrails();
+    setMountainBikeTrails([
+      {
+        color: '#16A34A',
+        displayName: 'Rider Facing Name',
+        icon: {} as MountainBikeTrail['icon'],
+        rating: 'easy',
+        recArea: 'Label Test Area',
+        slug: 'raw-gis-name',
+        trailName: 'Raw GIS Name',
+      } as MountainBikeTrail,
+    ]);
+    const stored: ElevationProfileData = {
+      trail: 'Raw GIS Name',
+      distance: 400,
+      gain: 40,
+      loss: 0,
+      min: 100,
+      max: 140,
+      profile: [
+        [0, 100, -85.3, 35],
+        [400, 140, -85.304, 35.004],
+      ],
+    };
+    vi.mocked(fetch).mockResolvedValue({
+      ok: true,
+      json: async () => stored,
+    } as Response);
+
+    try {
+      render(<ElevationProfile />);
+      selection.select({ kind: 'trail', trailName: 'Raw GIS Name' });
+
+      expect(await screen.findByText('Rider Facing Name')).toBeInTheDocument();
+      expect(screen.queryByText('Raw GIS Name')).not.toBeInTheDocument();
+      expect(
+        screen.getByRole('img', {
+          name: 'Elevation profile for Rider Facing Name',
+        }),
+      ).toBeInTheDocument();
+      expect(fetch).toHaveBeenCalledWith(
+        '/api/map/elevation/raw-gis-name?city=chattanooga',
+        expect.anything(),
+      );
+    } finally {
+      setMountainBikeTrails(checkedInTrails);
+    }
   });
 });
 
