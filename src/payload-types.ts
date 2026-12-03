@@ -134,7 +134,7 @@ export interface UserAuthOperations {
   };
 }
 /**
- * Published routes appear on the map. Feature a route to list it in the home menu. Build a route from trails and roads or reuse an import, an existing Trail, or a Mapbox Studio layer.
+ * Published routes appear on the map. Feature a route to list it in the home menu. Draw a route, build one from trails and roads, or reuse an import, an existing Trail, or a Mapbox Studio layer.
  *
  * This interface was referenced by `Config`'s JSON-Schema
  * via the `definition` "routes".
@@ -174,7 +174,10 @@ export interface Route {
    * Route distance in miles.
    */
   distance?: number | null;
-  hideArrows?: boolean | null;
+  /**
+   * Show arrows when the route is selected on the map.
+   */
+  isDirectional?: boolean | null;
   reverseDirection?: boolean | null;
   /**
    * [west, south, east, north] bounds.
@@ -652,7 +655,7 @@ export interface RoutesSelect<T extends boolean = true> {
   defaultWidth?: T;
   opacity?: T;
   distance?: T;
-  hideArrows?: T;
+  isDirectional?: T;
   reverseDirection?: T;
   bounds?: T;
   reverseArrowBounds?: T;

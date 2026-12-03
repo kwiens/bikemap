@@ -37,6 +37,7 @@ describe('upsertStudioRoute', () => {
       data: expect.objectContaining({
         _status: 'published',
         featured: true,
+        isDirectional: false,
         geom: null,
         geometrySource: 'studio',
         routeId: route.id,
@@ -67,7 +68,13 @@ describe('upsertStudioRoute', () => {
     const payload = {
       find: vi.fn().mockResolvedValue({
         docs: [
-          { id: 7, geom: null, geometrySource: 'imported', featured: false },
+          {
+            id: 7,
+            featured: false,
+            isDirectional: true,
+            geom: null,
+            geometrySource: 'imported',
+          },
         ],
       }),
       update,
@@ -82,6 +89,7 @@ describe('upsertStudioRoute', () => {
       data: expect.objectContaining({ geometrySource: 'studio' }),
     });
     expect(update.mock.calls[0][0].data).not.toHaveProperty('featured');
+    expect(update.mock.calls[0][0].data).not.toHaveProperty('isDirectional');
   });
 });
 
@@ -121,23 +129,54 @@ describe('upsertImportedRoute', () => {
     },
   );
 
-  it('refreshes a stale imported route', async () => {
+  it('opts a new route into arrows from its checked-in metadata', async () => {
+    const create = vi.fn().mockResolvedValue({});
+    const payload = {
+      create,
+      find: vi.fn().mockResolvedValue({ docs: [] }),
+    } as unknown as Payload;
+
+    await expect(
+      upsertImportedRoute(payload, {
+        ...input,
+        route: { ...route, isDirectional: true },
+      }),
+    ).resolves.toBe('created');
+    expect(create.mock.calls[0][0].data).toMatchObject({
+      geometrySource: 'imported',
+      isDirectional: true,
+    });
+  });
+
+  it('refreshes a stale imported route without resetting curator choices', async () => {
     const update = vi.fn().mockResolvedValue({});
     const payload = {
       find: vi.fn().mockResolvedValue({
         docs: [
-          { id: 7, geom: null, geometrySource: 'imported', featured: false },
+          {
+            id: 7,
+            featured: false,
+            geom: null,
+            geometrySource: 'imported',
+            isDirectional: false,
+          },
         ],
       }),
       update,
     } as unknown as Payload;
 
-    await expect(upsertImportedRoute(payload, input)).resolves.toBe('updated');
+    await expect(
+      upsertImportedRoute(payload, {
+        ...input,
+        route: { ...route, isDirectional: true },
+      }),
+    ).resolves.toBe('updated');
     expect(update).toHaveBeenCalledWith({
       collection: 'routes',
       id: 7,
       data: expect.objectContaining({ geometrySource: 'imported' }),
     });
     expect(update.mock.calls[0][0].data).not.toHaveProperty('featured');
+    expect(update.mock.calls[0][0].data).not.toHaveProperty('isDirectional');
   });
 });
