@@ -346,6 +346,7 @@ describe('Mapbox Geo Integration', () => {
       defaultWidth: 8,
       opacity: 1,
       distance: 5,
+      directional: true,
     };
 
     it('should build a filtered GeoJSON source for vector route arrows', () => {
@@ -510,19 +511,22 @@ describe('Mapbox Geo Integration', () => {
       });
     });
 
-    it('should skip routes configured to hide arrows', () => {
-      const mockMap = {
-        querySourceFeatures: vi.fn(),
-      } as unknown as mapboxgl.Map;
+    it.each([undefined, false])(
+      'skips arrows when directional is %s',
+      (directional) => {
+        const mockMap = {
+          querySourceFeatures: vi.fn(),
+        } as unknown as mapboxgl.Map;
 
-      syncRouteArrowLayer(mockMap, { ...route, hideArrows: true }, {
-        id: route.id,
-        type: 'line',
-        source: 'composite',
-      } as mapboxgl.AnyLayer);
+        syncRouteArrowLayer(mockMap, { ...route, directional }, {
+          id: route.id,
+          type: 'line',
+          source: 'composite',
+        } as mapboxgl.AnyLayer);
 
-      expect(mockMap.querySourceFeatures).not.toHaveBeenCalled();
-    });
+        expect(mockMap.querySourceFeatures).not.toHaveBeenCalled();
+      },
+    );
   });
 
   describe('geocodeAddress', () => {

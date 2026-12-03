@@ -185,10 +185,14 @@ export const Routes: CollectionConfig = {
       type: 'row',
       fields: [
         {
-          name: 'hideArrows',
+          name: 'directional',
+          label: 'Directional',
           type: 'checkbox',
           defaultValue: false,
-          admin: { width: '25%' },
+          admin: {
+            width: '25%',
+            description: 'Show arrows when the route is selected on the map.',
+          },
         },
         {
           name: 'reverseDirection',

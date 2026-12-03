@@ -120,7 +120,6 @@ def write_ts(entries):
             f"    defaultWidth: {DEFAULT_WIDTH},",
             "    opacity: 1.0,",
             f"    kind: '{e['kind']}',",
-            "    hideArrows: true,",
             f"    distance: {e['distance']},",
             f"    defaultBounds: [{b}],",
             "  },",

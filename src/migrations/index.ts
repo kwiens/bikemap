@@ -5,6 +5,7 @@ import * as migration_20260919_223908_backfill_chattanooga_supplemental_trails f
 import * as migration_20260919_224403 from './20260919_224403';
 import * as migration_20261112_231534_add_attractions from './20261112_231534_add_attractions';
 import * as migration_20261112_232901_seed_school_traffic_gardens from './20261112_232901_seed_school_traffic_gardens';
+import * as migration_20261203_223858_directional_routes from './20261203_223858_directional_routes';
 
 export const migrations = [
   {
@@ -41,5 +42,10 @@ export const migrations = [
     up: migration_20261112_232901_seed_school_traffic_gardens.up,
     down: migration_20261112_232901_seed_school_traffic_gardens.down,
     name: '20261112_232901_seed_school_traffic_gardens',
+  },
+  {
+    up: migration_20261203_223858_directional_routes.up,
+    down: migration_20261203_223858_directional_routes.down,
+    name: '20261203_223858_directional_routes',
   },
 ];

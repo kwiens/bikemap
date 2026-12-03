@@ -32,6 +32,7 @@ describe('upsertStudioRoute', () => {
       collection: 'routes',
       data: expect.objectContaining({
         _status: 'published',
+        directional: false,
         geom: null,
         geometrySource: 'studio',
         routeId: route.id,
@@ -58,7 +59,9 @@ describe('upsertStudioRoute', () => {
     const update = vi.fn().mockResolvedValue({});
     const payload = {
       find: vi.fn().mockResolvedValue({
-        docs: [{ id: 7, geom: null, geometrySource: 'imported' }],
+        docs: [
+          { id: 7, directional: true, geom: null, geometrySource: 'imported' },
+        ],
       }),
       update,
     } as unknown as Payload;
@@ -71,5 +74,6 @@ describe('upsertStudioRoute', () => {
       id: 7,
       data: expect.objectContaining({ geometrySource: 'studio' }),
     });
+    expect(update.mock.calls[0][0].data).not.toHaveProperty('directional');
   });
 });

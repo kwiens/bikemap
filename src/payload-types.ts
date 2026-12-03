@@ -170,7 +170,10 @@ export interface Route {
    * Route distance in miles.
    */
   distance?: number | null;
-  hideArrows?: boolean | null;
+  /**
+   * Show arrows when the route is selected on the map.
+   */
+  directional?: boolean | null;
   reverseDirection?: boolean | null;
   /**
    * [west, south, east, north] bounds.
@@ -640,7 +643,7 @@ export interface RoutesSelect<T extends boolean = true> {
   defaultWidth?: T;
   opacity?: T;
   distance?: T;
-  hideArrows?: T;
+  directional?: T;
   reverseDirection?: T;
   bounds?: T;
   reverseArrowBounds?: T;
