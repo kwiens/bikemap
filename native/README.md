@@ -401,15 +401,28 @@ style, and no Mapbox-only style features (Standard, imports, slots).
   declarations under "TestFlight and the stores" before a production build.
   A ride ends if the OS kills the app (no "Always", by decision); what was
   recorded until then comes back as crash recovery.
-- **Universal links.** The app answers its own scheme (`bikechatt://…`).
-  Opening `https://bikechatt.com/…` links in the app needs
-  `apple-app-site-association` and `assetlinks.json` served by the site, which
-  in turn need the Apple team id and the signing fingerprints EAS creates on
-  the first builds.
+- **Links that open the app are built but switched off.** Shared trail and
+  route links (`https://www.bikechatt.com/?trail=…`) open the app once a
+  city's entry in `cities.json` has the two identities the platforms check:
+  - `appleTeamId`: the 10-character team id (developer.apple.com, Membership).
+  - `androidCertSha256`: the signing certificate's SHA-256 fingerprint from
+    `eas credentials -p android` after the first signed Android build, plus
+    Play's app-signing fingerprint (Play Console, App integrity) once the app
+    is on Play, since Play re-signs it.
+
+  Fill them in, deploy the site (it then serves
+  `/.well-known/apple-app-site-association` and `/.well-known/assetlinks.json`
+  from the same data, see `../src/config/native-app-links.ts`), and make new
+  store builds. Only the `www` host is claimed: the apex redirects to it, and
+  both platforms refuse a verification file behind a redirect. Until then
+  links open the browser, and the app answers its own scheme
+  (`bikechatt://…`).
 - **Offline maps.** See "Native map" above.
-- **Per-city artwork.** Both cities use the Bike Chatt mark
-  (`../scripts/generate-native-icons.mjs` renders `assets/` from the logo
-  SVGs).
+- **Ride Bend artwork.** Both cities use the Bike Chatt mark, in the app and
+  on the website: there is no Ride Bend logo in the repository yet.
+  `../scripts/generate-native-icons.mjs` renders `assets/` from the logo
+  SVGs; a Bend logo needs per-city asset folders there and in
+  `app.config.ts`.
 - **End-to-end tests beyond the smoke flow.** `.maestro/smoke.yaml` has not
   run yet: it needs a paid plan. Recording can only be tested on a device
   (simulators and emulators have no real GPS).

@@ -32,6 +32,19 @@ export interface City {
    * never mix.
    */
   easProjectId?: string;
+  /**
+   * The Apple Developer team the iOS app is signed by (developer.apple.com,
+   * Membership). With it the site serves apple-app-site-association and the
+   * app claims its links; without it neither happens.
+   */
+  appleTeamId?: string;
+  /**
+   * SHA-256 fingerprints of the certificates the Android app is signed with
+   * (`eas credentials -p android`, and Play Console > App signing once the
+   * app is on Play). With them the site serves assetlinks.json and the app
+   * claims its links.
+   */
+  androidCertSha256?: string[];
 }
 
 export const CITIES: Record<CityId, City> = cities;

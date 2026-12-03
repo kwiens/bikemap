@@ -95,6 +95,16 @@ function appConfig(config: ConfigContext['config']): ExpoConfig {
   const scheme = isDevelopment ? `${city.slug}-dev` : city.slug;
   const { easProjectId } = city;
 
+  // Links to the site open the app only once the site can vouch for the
+  // app (src/config/native-app-links.ts serves the files from the same
+  // cities.json data). Store identities only: the development build has its
+  // own bundle id, which the site does not list. The production host, never
+  // BIKEMAP_SITE_URL: a preview deployment cannot vouch for a store app.
+  const appLinkHost = new URL(city.url).hostname;
+  const claimsIosLinks = !isDevelopment && Boolean(city.appleTeamId);
+  const claimsAndroidLinks =
+    !isDevelopment && (city.androidCertSha256?.length ?? 0) > 0;
+
   // The only location prompt: the app never asks for "Always". A ride keeps
   // recording with the screen off under "while using" (README "Background
   // ride recording"), so the string says so; App Review reads it.
@@ -120,6 +130,9 @@ function appConfig(config: ConfigContext['config']): ExpoConfig {
       // Only standard HTTPS: answers the export-compliance question once,
       // here, instead of on every TestFlight upload.
       config: { usesNonExemptEncryption: false },
+      ...(claimsIosLinks && {
+        associatedDomains: [`applinks:${appLinkHost}`],
+      }),
       infoPlist: {
         NSLocationWhenInUseUsageDescription: locationPurpose,
         // The web dev server on the LAN is plain http.
@@ -150,6 +163,17 @@ function appConfig(config: ConfigContext['config']): ExpoConfig {
       // no library's manifest can add it: Play requires a separate
       // declaration and review for it.
       blockedPermissions: ['android.permission.ACCESS_BACKGROUND_LOCATION'],
+      ...(claimsAndroidLinks && {
+        intentFilters: [
+          {
+            action: 'VIEW',
+            autoVerify: true,
+            category: ['BROWSABLE', 'DEFAULT'],
+            // Shared trail and route links: the home page with a query.
+            data: [{ scheme: 'https', host: appLinkHost, path: '/' }],
+          },
+        ],
+      }),
     },
     plugins: [
       [
