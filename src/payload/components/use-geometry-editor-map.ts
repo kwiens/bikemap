@@ -94,7 +94,7 @@ export function useGeometryEditorMap(
   const [ready, setReady] = useState(false);
 
   useEffect(() => {
-    if (!container.current || !mapConfig.mapbox.accessToken) return;
+    if (!container.current || !mapConfig.provider.accessToken) return;
     // Shift-drag belongs to the point selection tool.
     const instance = createEditorMap(
       container.current,

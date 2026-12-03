@@ -4,6 +4,9 @@
 // including `/embed/demo`, which is an ordinary page — is locked to 'self' so
 // the app cannot be used for clickjacking.
 
+// Relative, not `@/`: next.config.ts loads this file before path aliases exist.
+import { cityConfigs } from '../config/map.config';
+
 /**
  * CSP host-source grammar, deliberately stricter than a URL parse.
  *
@@ -72,6 +75,15 @@ export function buildContentSecurityPolicy(
   frameAncestors: string,
   isDevelopment = process.env.NODE_ENV === 'development',
 ): string {
+  // One policy serves every city's hostname, so it allows every city's provider.
+  const providerSources = (directive: 'connectSrc' | 'imgSrc') =>
+    [
+      ...new Set(
+        Object.values(cityConfigs).flatMap(
+          (city) => city.provider.contentSecurity[directive],
+        ),
+      ),
+    ].join(' ');
   const directives = [
     "default-src 'self'",
     "base-uri 'self'",
@@ -81,8 +93,8 @@ export function buildContentSecurityPolicy(
     "script-src-attr 'none'",
     "style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net",
     "font-src 'self' data: https://cdn.jsdelivr.net",
-    "img-src 'self' data: blob: https://api.mapbox.com",
-    "connect-src 'self' https://api.mapbox.com https://events.mapbox.com https://*.tiles.mapbox.com https://tiles.openstreetmap.us https://chattanooga.publicbikesystem.net https://cluster-prod.veoride.com",
+    `img-src 'self' data: blob: ${providerSources('imgSrc')}`,
+    `connect-src 'self' ${providerSources('connectSrc')} https://tiles.openstreetmap.us https://chattanooga.publicbikesystem.net https://cluster-prod.veoride.com`,
     "worker-src 'self' blob:",
     "child-src 'self' blob:",
     "frame-src 'self'",

@@ -46,6 +46,13 @@ import {
 } from '@/data/mapbox-style';
 import type { IconDefinition } from '@fortawesome/free-solid-svg-icons';
 import type mapboxgl from 'mapbox-gl';
+import { mapboxProvider } from '@/config/map-provider';
+
+/** Today's provider with a test token (and optionally another style). */
+function testProvider(accessToken: string, styleUrl?: string) {
+  const provider = mapboxProvider();
+  return { ...provider, accessToken, styleUrl: styleUrl ?? provider.styleUrl };
+}
 
 describe('Mapbox Geo Integration', () => {
   beforeEach(() => {
@@ -70,7 +77,7 @@ describe('Mapbox Geo Integration', () => {
 
       const result = await geocodeAddress(
         '100 Main St, Chattanooga, TN',
-        'test-token',
+        testProvider('test-token'),
       );
 
       expect(result).toEqual([-85.3097, 35.0456]);
@@ -96,7 +103,7 @@ describe('Mapbox Geo Integration', () => {
 
       const result = await geocodeAddress(
         'NonexistentAddress12345',
-        'test-token',
+        testProvider('test-token'),
       );
 
       expect(result).toBeNull();
@@ -110,7 +117,7 @@ describe('Mapbox Geo Integration', () => {
 
       const result = await geocodeAddress(
         '100 Main St, Chattanooga, TN',
-        'invalid-token',
+        testProvider('invalid-token'),
       );
 
       expect(result).toBeNull();
@@ -121,7 +128,7 @@ describe('Mapbox Geo Integration', () => {
 
       const result = await geocodeAddress(
         '100 Main St, Chattanooga, TN',
-        'test-token',
+        testProvider('test-token'),
       );
 
       expect(result).toBeNull();
@@ -141,7 +148,10 @@ describe('Mapbox Geo Integration', () => {
         json: async () => mockResponse,
       });
 
-      await geocodeAddress('123 Main St #5, Chattanooga, TN', 'test-token');
+      await geocodeAddress(
+        '123 Main St #5, Chattanooga, TN',
+        testProvider('test-token'),
+      );
 
       expect(global.fetch).toHaveBeenCalledWith(
         expect.stringContaining(
@@ -160,7 +170,7 @@ describe('Mapbox Geo Integration', () => {
         json: async () => mockResponse,
       });
 
-      await geocodeAddress('Main St', 'test-token');
+      await geocodeAddress('Main St', testProvider('test-token'));
 
       expect(global.fetch).toHaveBeenCalledWith(
         expect.stringContaining('limit=1'),
@@ -1163,7 +1173,10 @@ describe('optimized Studio trail cleanup', () => {
 
       try {
         await expect(
-          loadOptimizedMapStyle(styleUrl, 'test-token', pruneStudioRoutes),
+          loadOptimizedMapStyle(
+            testProvider('test-token', styleUrl),
+            pruneStudioRoutes,
+          ),
         ).resolves.toBe(styleUrl);
         expect(warn).toHaveBeenCalledOnce();
       } finally {
@@ -1243,8 +1256,10 @@ describe('optimized Studio trail cleanup', () => {
 
     try {
       const result = (await loadOptimizedMapStyle(
-        'mapbox://styles/example/style?draft=true&optimize=false&access_token=old-token',
-        'test-token',
+        testProvider(
+          'test-token',
+          'mapbox://styles/example/style?draft=true&optimize=false&access_token=old-token',
+        ),
         false,
       )) as mapboxgl.StyleSpecification;
       const request = fetchMock.mock.calls[0][0] as URL;
@@ -1434,8 +1449,10 @@ describe('removeStyleOwnedBikeRoutes', () => {
 
     try {
       const result = (await loadOptimizedMapStyle(
-        'mapbox://styles/example/style?draft=true&optimize=false&access_token=old-token',
-        'test-token',
+        testProvider(
+          'test-token',
+          'mapbox://styles/example/style?draft=true&optimize=false&access_token=old-token',
+        ),
         false,
       )) as mapboxgl.StyleSpecification;
       const composite = result.sources.composite as { url: string };
@@ -1478,8 +1495,10 @@ describe('removeStyleOwnedBikeRoutes', () => {
 
     try {
       const result = (await loadOptimizedMapStyle(
-        'mapbox://styles/example/style?optimize=true',
-        'test-token',
+        testProvider(
+          'test-token',
+          'mapbox://styles/example/style?optimize=true',
+        ),
         true,
         controller.signal,
       )) as mapboxgl.StyleSpecification;
@@ -1512,8 +1531,10 @@ describe('removeStyleOwnedBikeRoutes', () => {
     try {
       await expect(
         loadOptimizedMapStyle(
-          'mapbox://styles/example/style?optimize=true',
-          'test-token',
+          testProvider(
+            'test-token',
+            'mapbox://styles/example/style?optimize=true',
+          ),
           true,
           controller.signal,
         ),

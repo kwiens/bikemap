@@ -56,13 +56,16 @@ vi.mock('@payloadcms/ui', () => ({
   },
 }));
 
-vi.mock('@/config/map.config', () => ({
-  isCityId: () => false,
-  mapConfig: {
-    mapbox: { accessToken: 'test-token' },
-    defaultView: { center: [-85, 35], zoom: 10 },
-  },
-}));
+vi.mock('@/config/map.config', async () => {
+  const { mapboxProvider } = await import('@/config/map-provider');
+  return {
+    isCityId: () => false,
+    mapConfig: {
+      provider: { ...mapboxProvider(), accessToken: 'test-token' },
+      defaultView: { center: [-85, 35], zoom: 10 },
+    },
+  };
+});
 vi.mock('mapbox-gl', () => ({
   default: {
     Map: class {

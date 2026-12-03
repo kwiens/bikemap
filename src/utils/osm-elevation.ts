@@ -1,22 +1,24 @@
 // Client-side elevation + length for nationwide OSM trails.
 //
 // OSM trail tiles carry no length or elevation, so we derive both from the
-// clicked way's geometry: length via haversine, elevation by sampling Mapbox
-// Terrain-RGB tiles (the same DEM the curated-trail elevation script uses) and
+// clicked way's geometry: length via haversine, elevation by sampling the
+// city's DEM (`MapProviderConfig.dem`, today the Mapbox Terrain-RGB tiles the
+// curated-trail elevation script also uses) and
 // running the samples through the shared smoothed gain/loss computation. Values
 // are approximate — vector-tile geometry is simplified and tile-clipped.
 
+import type { MapProviderConfig } from '@/config/map-provider';
 import { haversineDistance, pointsToElevationProfile } from './ride-stats';
 import {
-  TERRAIN_TILE_SIZE as TILE_SIZE,
-  decodeTerrainRgb,
+  decodeElevationMeters,
+  demTileUrl,
   OSM_TERRAIN_ZOOM,
   lngLatToTilePixel,
-} from './terrain-rgb';
+} from './elevation-tiles';
 import type { ElevationProfile } from '../data/mountain-bike-trails';
 
-// Kept as a re-export for existing importers (tests, scripts docs).
-export { decodeTerrainRgb } from './terrain-rgb';
+/** The provider fields terrain sampling reads. */
+type TerrainProvider = Pick<MapProviderConfig, 'accessToken' | 'dem'>;
 
 // Resample segments to roughly the DEM resolution so gain isn't undercounted
 // between sparse vector-tile vertices.
@@ -56,9 +58,11 @@ function loadTerrainTile(
   x: number,
   y: number,
   z: number,
-  token: string,
+  { accessToken, dem }: TerrainProvider,
 ): Promise<ImageData | null> {
-  const key = `${z}/${x}/${y}`;
+  // Keyed by source too, so two cities' DEMs never share a cached tile.
+  const key = `${dem.tiles}|${z}/${x}/${y}`;
+  const tileSize = dem.tileSize;
   const cached = tileCache.get(key);
   if (cached) return cached;
 
@@ -68,18 +72,18 @@ function loadTerrainTile(
     img.onload = () => {
       try {
         const canvas = document.createElement('canvas');
-        canvas.width = TILE_SIZE;
-        canvas.height = TILE_SIZE;
+        canvas.width = tileSize;
+        canvas.height = tileSize;
         const ctx = canvas.getContext('2d');
         if (!ctx) return resolve(null);
         ctx.drawImage(img, 0, 0);
-        resolve(ctx.getImageData(0, 0, TILE_SIZE, TILE_SIZE));
+        resolve(ctx.getImageData(0, 0, tileSize, tileSize));
       } catch {
         resolve(null); // tainted canvas / decode failure
       }
     };
     img.onerror = () => resolve(null);
-    img.src = `https://api.mapbox.com/v4/mapbox.terrain-rgb/${z}/${x}/${y}.pngraw?access_token=${token}`;
+    img.src = demTileUrl(dem, { x, y, z }, accessToken);
   });
 
   tileCache.set(key, promise);
@@ -134,26 +138,34 @@ export function stitchLines(lines: [number, number][][]): [number, number][] {
 /** Sample DEM elevation (meters) at each coordinate; null where unavailable. */
 async function sampleElevations(
   coords: [number, number][],
-  token: string,
+  provider: TerrainProvider,
 ): Promise<(number | null)[]> {
+  const { encoding, maxzoom, tileSize } = provider.dem;
+  // A coarser DEM has no z14 tiles; sampling at its deepest zoom beats a 404.
+  const zoom = Math.min(OSM_TERRAIN_ZOOM, maxzoom);
   const needed = new Map<string, { x: number; y: number }>();
   for (const [lng, lat] of coords) {
-    const tp = lngLatToTilePixel(lng, lat, OSM_TERRAIN_ZOOM);
+    const tp = lngLatToTilePixel(lng, lat, zoom, tileSize);
     needed.set(`${tp.x}/${tp.y}`, { x: tp.x, y: tp.y });
   }
   const tiles = new Map<string, ImageData | null>();
   await Promise.all(
     [...needed].map(async ([key, { x, y }]) => {
-      tiles.set(key, await loadTerrainTile(x, y, OSM_TERRAIN_ZOOM, token));
+      tiles.set(key, await loadTerrainTile(x, y, zoom, provider));
     }),
   );
 
   return coords.map(([lng, lat]) => {
-    const tp = lngLatToTilePixel(lng, lat, OSM_TERRAIN_ZOOM);
+    const tp = lngLatToTilePixel(lng, lat, zoom, tileSize);
     const img = tiles.get(`${tp.x}/${tp.y}`);
     if (!img) return null;
-    const o = (tp.py * TILE_SIZE + tp.px) * 4;
-    return decodeTerrainRgb(img.data[o], img.data[o + 1], img.data[o + 2]);
+    const o = (tp.py * tileSize + tp.px) * 4;
+    return decodeElevationMeters(
+      img.data[o],
+      img.data[o + 1],
+      img.data[o + 2],
+      encoding,
+    );
   });
 }
 
@@ -170,13 +182,13 @@ async function sampleElevations(
 export async function buildOsmElevationProfile(
   lines: [number, number][][],
   name: string,
-  token: string,
+  provider: TerrainProvider,
   precomputed?: PrecomputedElevation | null,
 ): Promise<ElevationProfile | null> {
   const path = densifyLine(stitchLines(lines));
   if (path.length < 5) return null;
 
-  const elevations = await sampleElevations(path, token);
+  const elevations = await sampleElevations(path, provider);
   const points = path.map(([lng, lat], i) => ({
     lng,
     lat,

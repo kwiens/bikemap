@@ -256,6 +256,7 @@ def elevation_at(lng, lat):
     if img is None:
         return None
     r, g, b = img.getpixel((px, py))[:3]
+    # Same formula as decodeElevationMeters (src/utils/elevation-tiles.ts); change both.
     return -10000 + (r * 65536 + g * 256 + b) * 0.1
 
 
