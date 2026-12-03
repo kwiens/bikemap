@@ -1,4 +1,3 @@
-import React from 'react';
 import { cn } from '@/lib/utils';
 import { getBikeRoutes } from '@/data/route-source';
 import { pressableProps } from './a11y';
