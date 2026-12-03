@@ -180,10 +180,14 @@ function smoothAltitudeSegment(
   );
   const vals = rawVals.map((altitude) => spikes.add(altitude));
 
-  // Centered moving average
+  // Centered moving average. The window narrows near either end so it stays
+  // centred: a one-sided window drags each end toward the middle of the line,
+  // which collapsed short pieces to one flat value and put a step where two
+  // pieces meet at the same point.
   for (let i = 0; i < vals.length; i++) {
-    const lo = Math.max(0, i - ELEVATION_SMOOTH_HALF);
-    const hi = Math.min(vals.length - 1, i + ELEVATION_SMOOTH_HALF);
+    const half = Math.min(ELEVATION_SMOOTH_HALF, i, vals.length - 1 - i);
+    const lo = i - half;
+    const hi = i + half;
     let sum = 0;
     for (let j = lo; j <= hi; j++) sum += vals[j];
     result[idxs[i]] = sum / (hi - lo + 1);
@@ -387,4 +391,39 @@ export function pointsToElevationProfile(
     profile,
     ...(geometryGapDetails.length > 0 && { geometryGapDetails }),
   };
+}
+
+/**
+ * Smoothed `[distanceFt, elevationFt, lng, lat]` points along one continuous
+ * line, with distance from the line's own start. Points without an altitude
+ * are left out.
+ */
+export function profileLine(
+  points: { lat: number; lng: number; altitude: number | null }[],
+): [number, number, number, number][] {
+  const smoothed = smoothAltitudes(points);
+  const line: [number, number, number, number][] = [];
+  let cumDistFt = 0;
+
+  for (let i = 0; i < points.length; i++) {
+    if (i > 0) {
+      cumDistFt +=
+        haversineDistance(
+          points[i - 1].lat,
+          points[i - 1].lng,
+          points[i].lat,
+          points[i].lng,
+        ) * FEET_PER_METER;
+    }
+    if (!Number.isNaN(smoothed[i])) {
+      line.push([
+        cumDistFt,
+        smoothed[i] * FEET_PER_METER,
+        points[i].lng,
+        points[i].lat,
+      ]);
+    }
+  }
+
+  return line;
 }

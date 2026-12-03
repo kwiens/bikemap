@@ -635,12 +635,26 @@ Things to know before touching it:
   imports its prepared profiles directly; `pnpm backfill:elevation` measures
   any trail that still has geometry but no profile, without touching Overpass.
 - **Multi-part lines are measured by continuous section.**
-  `elevationSections` joins nearby endpoints and orders the resulting
-  sections for display. `measureParts` samples each section independently
-  so gaps contribute neither distance nor climbing. Changing ordering can
-  change gain and loss. Regenerate the static artifacts with
-  `pnpm prepare:chattanooga-measurements` and refresh stored measurements with
-  `pnpm backfill:elevation -- --city=<city> --force --multipart`.
+  `elevationLayout` (`osm/elevation-sections.ts`) joins parts only at
+  coincident points — an end meeting another part's end, or a point partway
+  along it, where that part is cut — and orders the resulting sections for
+  display. `measureParts` samples each section independently so gaps
+  contribute neither distance nor climbing. Changing ordering can change gain
+  and loss.
+- **Branches are measured but not charted.** Greenways and trail systems
+  branch: a spur leaves the middle of the line. Each connected group is charted
+  along its longest route through its junctions, and every piece off that
+  route is a branch: counted in distance, climbing, bounds and the GPX
+  download, carried in the profile's `branches`, never drawn. Charted, a spur
+  sat after the line's end behind a cliff — Mouse Creek Greenway Phase 3's
+  showed up 2,000 ft late, 53 ft below. Smoothing is centred and narrows at a
+  line's ends (`smoothAltitudeSegment`); a one-sided window averaged short
+  pieces flat and put steps where pieces meet. After changing any of this,
+  regenerate the static artifacts with `pnpm prepare:chattanooga-measurements`,
+  ship the new Chattanooga measurements as a refresh migration (see
+  `20261203_234102_refresh_chattanooga_elevation_branches`), and refresh
+  database-owned lines with
+  `pnpm backfill:elevation -- --city=<city> --force --site-url=<site>`.
 - **`computeElevation`'s spike filter needs a run cap.** It replaces readings
   further than `ELEVATION_SPIKE_THRESHOLD` (25 m) from a running EMA. On a
   sustained climb the EMA lags by about `step * (1-alpha)/alpha`, and on a ~30%

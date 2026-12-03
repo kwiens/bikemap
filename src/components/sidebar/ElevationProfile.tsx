@@ -257,6 +257,7 @@ function gpxExport(profile: ElevationProfileData): ExportFile {
       profile.trail,
       profile.profile,
       profile.geometryGapDetails,
+      profile.branches,
     ),
   };
 }

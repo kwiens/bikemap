@@ -57,6 +57,11 @@ export interface ElevationProfile {
   // Boundaries between separately measured sections. Distance and elevation
   // across the boundary are excluded from the trail totals.
   geometryGapDetails?: ElevationProfileGapDetail[];
+  // Spurs off the charted line, in the same tuple shape with distance from
+  // each branch's own start. Part of the trail — its distance, climbing,
+  // bounds and GPX — but not drawn on the chart, where a spur that goes out
+  // and back can only appear as a jump.
+  branches?: [number, number, number, number][][];
   // OSM trails only: a tiny tag summary shown beneath the pane header. Curated
   // trails and recorded rides leave this undefined.
   osm?: OsmTrailDetails;

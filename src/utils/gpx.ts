@@ -111,6 +111,7 @@ export function buildProfileGpx(
   name: string,
   points: [number, number, number, number][],
   gapDetails: ElevationProfile['geometryGapDetails'] = [],
+  branches: ElevationProfile['branches'] = [],
 ): string {
   const breaks = elevationProfileBreaks(points, gapDetails);
   const segments: [number, number, number, number][][] = [];
@@ -120,6 +121,8 @@ export function buildProfileGpx(
     }
     segments[segments.length - 1].push(points[index]);
   }
+  // Spurs are left off the chart, but a download of the trail includes them.
+  segments.push(...branches.filter((branch) => branch.length > 0));
   const trksegs = segments
     .map((segment) => {
       const trkpts = segment
