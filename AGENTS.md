@@ -593,7 +593,12 @@ request. The trail summaries and GeoJSON use separate 24-hour Data Cache
 entries that collection hooks expire after content edits. `/api/map/trails`
 also sends `Cache-Control: max-age=60, stale-while-revalidate=3600`, so
 existing clients may serve one stale response while they refresh after an
-edit.
+edit. **Scripts can't expire those entries:** their saves run outside Next,
+where `revalidateTag` throws (the hook logs that once per run and carries on).
+Bulk scripts pass `DEFER_PUBLIC_TRAIL_CACHE_EXPIRY` in the write's `context`
+and expire the cache once at the end through `POST /api/map/cache`, signed
+with an HMAC of `PAYLOAD_SECRET`: `pnpm cache:expire-trails -- --site-url=<site>`,
+or `--site-url` on `pnpm backfill:elevation`.
 
 **Adding a Payload object type to the public map** (trailheads, events, …):
 

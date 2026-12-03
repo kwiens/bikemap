@@ -19,7 +19,41 @@ export const PUBLIC_TRAIL_CACHE_REVALIDATE_SECONDS = 24 * 60 * 60;
 export const PUBLIC_TRAIL_CACHE_DATA_VERSION =
   '20261203_234102_refresh_chattanooga_elevation_branches';
 
-function expireTags(tags: string[], req: PayloadRequest): void {
+/**
+ * Set on a write's `context` to leave the cache alone. For bulk scripts, which
+ * expire it once at the end instead (see `scripts/expire-public-trail-cache.ts`).
+ */
+export const DEFER_PUBLIC_TRAIL_CACHE_EXPIRY = 'deferPublicTrailCacheExpiry';
+
+/**
+ * Expires every public trail cache entry. Throws outside a Next request, so
+ * only the site itself can call it; scripts go through `/api/map/cache`.
+ */
+export function expirePublicTrailCache(): void {
+  for (const tag of [
+    PUBLIC_TRAIL_SUMMARIES_CACHE_TAG,
+    PUBLIC_TRAIL_GEOJSON_CACHE_TAG,
+  ]) {
+    revalidateTag(tag, { expire: 0 });
+  }
+}
+
+/**
+ * Next's message when `revalidateTag` runs outside a request — every save made
+ * by a script through Payload's Local API. Matched so a bulk run reports it
+ * once rather than once per row; any other failure is still logged each time.
+ */
+const OUTSIDE_NEXT_MESSAGE = /static generation store missing/i;
+let reportedOutsideNext = false;
+
+function expireTags(
+  tags: string[],
+  req: PayloadRequest,
+  context: Record<string, unknown> | undefined,
+): void {
+  if (context?.[DEFER_PUBLIC_TRAIL_CACHE_EXPIRY]) {
+    return;
+  }
   try {
     // Callers pass only the summary tag or the two public trail cache tags.
     for (const tag of tags) {
@@ -28,42 +62,55 @@ function expireTags(tags: string[], req: PayloadRequest): void {
       revalidateTag(tag, { expire: 0 });
     }
   } catch (error) {
-    // Payload's CLI can run collection hooks outside Next's request context.
     // A failed invalidation must not roll back the content write; the cached
     // reads also have a daily TTL as a backstop.
-    req.payload.logger.warn({
-      err: error,
-      msg: `Could not invalidate public trail cache tags: ${tags.join(', ')}`,
-    });
+    const isOutsideNext =
+      error instanceof Error && OUTSIDE_NEXT_MESSAGE.test(error.message);
+    if (isOutsideNext && reportedOutsideNext) {
+      return;
+    }
+    reportedOutsideNext ||= isOutsideNext;
+    req.payload.logger.warn(
+      isOutsideNext
+        ? 'Saved outside the Next server, so the public trail cache was not ' +
+            'expired; a deployed site can serve the old trail data for up to ' +
+            'a day. Expire it with `pnpm cache:expire-trails -- --site-url=<site>`.'
+        : {
+            err: error,
+            msg: `Could not invalidate public trail cache tags: ${tags.join(', ')}`,
+          },
+    );
   }
 }
 
 export const invalidatePublicTrailDataAfterChange: CollectionAfterChangeHook =
-  ({ doc, req }) => {
+  ({ context, doc, req }) => {
     expireTags(
       [PUBLIC_TRAIL_SUMMARIES_CACHE_TAG, PUBLIC_TRAIL_GEOJSON_CACHE_TAG],
       req,
+      context,
     );
     return doc;
   };
 
 export const invalidatePublicTrailDataAfterDelete: CollectionAfterDeleteHook =
-  ({ doc, req }) => {
+  ({ context, doc, req }) => {
     expireTags(
       [PUBLIC_TRAIL_SUMMARIES_CACHE_TAG, PUBLIC_TRAIL_GEOJSON_CACHE_TAG],
       req,
+      context,
     );
     return doc;
   };
 
 export const invalidatePublicTrailSummariesAfterChange: CollectionAfterChangeHook =
-  ({ doc, req }) => {
-    expireTags([PUBLIC_TRAIL_SUMMARIES_CACHE_TAG], req);
+  ({ context, doc, req }) => {
+    expireTags([PUBLIC_TRAIL_SUMMARIES_CACHE_TAG], req, context);
     return doc;
   };
 
 export const invalidatePublicTrailSummariesAfterDelete: CollectionAfterDeleteHook =
-  ({ doc, req }) => {
-    expireTags([PUBLIC_TRAIL_SUMMARIES_CACHE_TAG], req);
+  ({ context, doc, req }) => {
+    expireTags([PUBLIC_TRAIL_SUMMARIES_CACHE_TAG], req, context);
     return doc;
   };

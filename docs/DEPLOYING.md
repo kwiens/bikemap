@@ -115,6 +115,17 @@ Only if you have mountain bike trails. `pnpm backfill:elevation` measures a
 database trail that has geometry but no stored profile. The bundled Bend and
 Chattanooga seeds already include their prepared profiles; the legacy Python
 script remains available for the historical Mapbox-vector-tile workflow.
+
+Run against a deployed database, pass the site's URL so its public trail cache
+is expired when the run finishes. Saves made by a script can't expire it
+themselves, and the sidebar would show the old numbers for up to a day. The
+request is signed with `PAYLOAD_SECRET`, so use that deployment's secret:
+
+```bash
+pnpm backfill:elevation -- --city=bend --force --site-url=https://ridebend.org
+pnpm cache:expire-trails -- --site-url=https://ridebend.org   # on its own
+```
+
 For an individual trail, the Payload admin's **Measurements** tab renders the
 stored chart. It recalculates from saved geometry, or repopulates the bundled
 profile for a style-owned trail that has no CMS line.
