@@ -258,7 +258,7 @@ export function syncRouteArrowLayer(
   layer: mapboxgl.AnyLayer,
   beforeId?: string,
 ): void {
-  if (route.hideArrows || !('source' in layer)) return;
+  if (!route.isDirectional || !('source' in layer)) return;
 
   const sourceId = layer.source;
   if (typeof sourceId !== 'string') return;

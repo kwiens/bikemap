@@ -2,7 +2,11 @@ import { faRoute } from '@fortawesome/free-solid-svg-icons';
 import type { Payload } from 'payload';
 import { describe, expect, it, vi } from 'vitest';
 import type { BikeRoute } from '../../src/data/bike-routes';
-import { upsertStudioRoute } from './routes';
+import {
+  type ImportedRoute,
+  upsertImportedRoute,
+  upsertStudioRoute,
+} from './routes';
 
 const route: BikeRoute = {
   color: '#F97316',
@@ -32,6 +36,7 @@ describe('upsertStudioRoute', () => {
       collection: 'routes',
       data: expect.objectContaining({
         _status: 'published',
+        isDirectional: false,
         geom: null,
         geometrySource: 'studio',
         routeId: route.id,
@@ -58,7 +63,14 @@ describe('upsertStudioRoute', () => {
     const update = vi.fn().mockResolvedValue({});
     const payload = {
       find: vi.fn().mockResolvedValue({
-        docs: [{ id: 7, geom: null, geometrySource: 'imported' }],
+        docs: [
+          {
+            id: 7,
+            isDirectional: true,
+            geom: null,
+            geometrySource: 'imported',
+          },
+        ],
       }),
       update,
     } as unknown as Payload;
@@ -71,5 +83,56 @@ describe('upsertStudioRoute', () => {
       id: 7,
       data: expect.objectContaining({ geometrySource: 'studio' }),
     });
+    expect(update.mock.calls[0][0].data).not.toHaveProperty('isDirectional');
+  });
+});
+
+describe('upsertImportedRoute', () => {
+  const imported: ImportedRoute = {
+    city: 'bend',
+    geom: {
+      type: 'MultiLineString',
+      coordinates: [
+        [
+          [-121.3, 44.05],
+          [-121.31, 44.06],
+        ],
+      ],
+    },
+    route: { ...route, isDirectional: true },
+    sourceFeatureCount: 1,
+    sourcePath: 'public/data/bend/bike-network.geojson',
+    sourceSha256: 'abc',
+  };
+
+  it('opts a new route into arrows from its checked-in metadata', async () => {
+    const create = vi.fn().mockResolvedValue({});
+    const payload = {
+      create,
+      find: vi.fn().mockResolvedValue({ docs: [] }),
+    } as unknown as Payload;
+
+    await expect(upsertImportedRoute(payload, imported)).resolves.toBe(
+      'created',
+    );
+    expect(create.mock.calls[0][0].data).toMatchObject({
+      geometrySource: 'imported',
+      isDirectional: true,
+    });
+  });
+
+  it("keeps a curator's Directional choice when it resyncs a route", async () => {
+    const update = vi.fn().mockResolvedValue({});
+    const payload = {
+      find: vi.fn().mockResolvedValue({
+        docs: [{ id: 9, geometrySource: 'imported', isDirectional: false }],
+      }),
+      update,
+    } as unknown as Payload;
+
+    await expect(upsertImportedRoute(payload, imported)).resolves.toBe(
+      'updated',
+    );
+    expect(update.mock.calls[0][0].data).not.toHaveProperty('isDirectional');
   });
 });
