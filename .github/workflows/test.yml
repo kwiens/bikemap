@@ -76,6 +76,39 @@ jobs:
       - name: Run remaining static checks
         run: pnpm lint && pnpm format && pnpm knip
 
+  native:
+    name: Native App Checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: native
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      # native/ is its own pnpm root with its own lockfile.
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v6
+        with:
+          package_json_file: native/package.json
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: 'pnpm'
+          cache-dependency-path: native/pnpm-lock.yaml
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      # Typechecks the bridge host against the web app's protocol.ts, so a
+      # protocol change that the app has not followed fails here.
+      - name: Typecheck and test
+        run: pnpm check
+
   python-tests:
     name: Python Script Tests
     runs-on: ubuntu-latest

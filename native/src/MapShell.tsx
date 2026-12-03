@@ -1,0 +1,406 @@
+import * as Linking from 'expo-linking';
+import * as SplashScreen from 'expo-splash-screen';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  ActivityIndicator,
+  AppState,
+  BackHandler,
+  Platform,
+  Pressable,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import {
+  WebView,
+  type WebViewMessageEvent,
+  type WebViewNavigation,
+} from 'react-native-webview';
+import type {
+  ShouldStartLoadRequest,
+  WebViewErrorEvent,
+  WebViewHttpErrorEvent,
+} from 'react-native-webview/lib/WebViewTypes';
+import { expoBackgroundLocation } from './adapters/background-location';
+import { expoHeading } from './adapters/heading';
+import { rideJournal } from './adapters/journal-files';
+import { expoKeepAwake } from './adapters/keep-awake';
+import { expoLocation } from './adapters/location';
+import { expoShare } from './adapters/share';
+import { documentStartScript, isDocumentStart } from './bridge/document-start';
+import { HOST_INFO, createBridgeHost, type BridgeHost } from './bridge/host';
+import { isCancelledLoad, isOfflineError } from './network-errors';
+import { appVariant, appVersion } from './runtime';
+import { isSiteUrl, site, sitePageForLink } from './site';
+
+// How the page learns it is inside the app and what the app provides
+// (docs/guides/native-shell.md §1). An injected object rather than an early
+// script: on Android a script injected before content can lose the race with
+// the page's own.
+const INJECTED_OBJECT = { bikemap: HOST_INFO };
+const DOCUMENT_START_SCRIPT = documentStartScript(HOST_INFO);
+
+/**
+ * Schemes handed to the OS when the page links to them. Anything else that
+ * is not our own site (`javascript:`, `data:`, `file:`, an app's private
+ * scheme) is simply not followed.
+ */
+const EXTERNAL_SCHEMES = ['http:', 'https:', 'mailto:', 'tel:', 'sms:', 'geo:'];
+
+function schemeOf(url: string): string {
+  const colon = url.indexOf(':');
+  return colon === -1 ? '' : url.slice(0, colon + 1).toLowerCase();
+}
+
+/** The page to start on: the link that launched the app, if it was one of
+ *  ours, otherwise the site's home page. */
+function initialPageUrl(): string {
+  const link = Linking.getLinkingURL();
+  return (link && sitePageForLink(link)) || site.url;
+}
+
+/** The splash screen is held until the first page is up, but never longer
+ *  than this: a page that hangs must not look like a frozen app. */
+const SPLASH_TIMEOUT_MS = 8000;
+
+type Failure = 'offline' | 'error';
+
+// react-native-webview declares `WebView<P = undefined>` with props
+// `WebViewProps & P`, which TypeScript reduces to `never` for the default.
+// Naming an empty extension restores the real props.
+type SiteWebView = WebView<object>;
+
+/**
+ * The public map in a WebView, with the app answering its bridge commands:
+ * GPS, keep-awake, the compass and the share sheet.
+ *
+ * The WebView is inset by the safe areas rather than drawn under them. The
+ * page pads itself with `env(safe-area-inset-*)`, which reads zero in an
+ * inset WebView, so its controls land where they do in a browser on both
+ * platforms. (Android WebViews report those insets inconsistently when a
+ * view is drawn edge to edge; going full-bleed needs device testing first.)
+ */
+export function MapShell() {
+  const insets = useSafeAreaInsets();
+  const webViewRef = useRef<SiteWebView>(null);
+  // Created and disposed by the effect below, so a remount (Fast Refresh,
+  // Strict Mode) gets a fresh host instead of a disposed one that would
+  // silently ignore every message.
+  const hostRef = useRef<BridgeHost | null>(null);
+  const canGoBackRef = useRef(false);
+
+  // Where a (re)mounted WebView starts. Later links navigate the live page
+  // instead of changing this: both platforms ignore a `source` equal to the
+  // one they already have, so the same link twice would do nothing.
+  const [startUrl] = useState(initialPageUrl);
+  // Bumped to throw the WebView away and mount a new one: the only recovery
+  // from a dead web process on Android, and a clean one on iOS.
+  const [webViewGeneration, setWebViewGeneration] = useState(0);
+  const [isWebProcessDead, setIsWebProcessDead] = useState(false);
+  const [isLoading, setIsLoading] = useState(true);
+  const [failure, setFailure] = useState<Failure | null>(null);
+
+  useEffect(() => {
+    const host = createBridgeHost({
+      location: expoLocation,
+      keepAwake: expoKeepAwake,
+      heading: expoHeading,
+      share: expoShare,
+      recording: { journal: rideJournal, location: expoBackgroundLocation },
+      deliver: (json) => {
+        // `receive` exists once the page has used a device service. The
+        // event is passed as a string literal, never spliced in as code.
+        webViewRef.current?.injectJavaScript(
+          `(function (h) { if (h && h.receive) h.receive(${JSON.stringify(json)}); })(window.__bikemapNative); true;`,
+        );
+      },
+      log: (message, detail) => console.warn(`[bridge] ${message}`, detail),
+    });
+    hostRef.current = host;
+    // Stored ride fixes stream to the page only while it can run.
+    host.appStateChanged(AppState.currentState === 'active');
+    const appState = AppState.addEventListener('change', (state) => {
+      host.appStateChanged(state === 'active');
+    });
+    return () => {
+      appState.remove();
+      host.dispose();
+      if (hostRef.current === host) hostRef.current = null;
+    };
+  }, []);
+
+  // Never leave the splash screen up for a page that will not finish.
+  useEffect(() => {
+    const timer = setTimeout(hideSplash, SPLASH_TIMEOUT_MS);
+    return () => clearTimeout(timer);
+  }, []);
+
+  // Links the OS hands us while running (the app's own scheme, or the site's
+  // https links once universal links are configured) open as pages of the
+  // site. The link the app was launched with is `initialPageUrl`'s.
+  useEffect(() => {
+    const subscription = Linking.addEventListener('url', ({ url }) => {
+      const page = sitePageForLink(url);
+      if (!page) return;
+      webViewRef.current?.injectJavaScript(
+        `window.location.href = ${JSON.stringify(page)}; true;`,
+      );
+    });
+    return () => subscription.remove();
+  }, []);
+
+  // The OS kills a backgrounded WebView's process when memory is short, which
+  // leaves a blank view. Replace it once the rider can see the app again; a
+  // process started in the background would only be killed again.
+  useEffect(() => {
+    if (!isWebProcessDead) return;
+    const restart = () => {
+      // The new WebView starts with no history to go back through.
+      canGoBackRef.current = false;
+      setIsWebProcessDead(false);
+      setFailure(null);
+      setIsLoading(true);
+      setWebViewGeneration((generation) => generation + 1);
+    };
+    if (AppState.currentState === 'active') {
+      restart();
+      return;
+    }
+    const subscription = AppState.addEventListener('change', (state) => {
+      if (state === 'active') restart();
+    });
+    return () => subscription.remove();
+  }, [isWebProcessDead]);
+
+  // Android's back button walks the page's history before leaving the app.
+  useEffect(() => {
+    const subscription = BackHandler.addEventListener(
+      'hardwareBackPress',
+      () => {
+        if (!canGoBackRef.current) return false;
+        webViewRef.current?.goBack();
+        return true;
+      },
+    );
+    return () => subscription.remove();
+  }, []);
+
+  const handleWebProcessGone = useCallback(() => {
+    // The page that owned the GPS watch and the screen hold is gone.
+    hostRef.current?.pageReloaded();
+    setIsWebProcessDead(true);
+  }, []);
+
+  // Only our own site navigates inside the app; everything else (partner
+  // links on the About page, Mapbox attribution, mailto:) goes to the OS.
+  // Compared by parsed origin: a prefix test would also admit
+  // `https://bikechatt.com.example.net`, and with it the bridge.
+  const handleShouldStartLoad = useCallback(
+    (request: ShouldStartLoadRequest) => {
+      // iOS asks about frames too; an embedded frame is not a navigation.
+      if (request.isTopFrame === false) return true;
+      if (isSiteUrl(request.url)) return true;
+      if (request.url.startsWith('about:')) return true;
+      if (EXTERNAL_SCHEMES.includes(schemeOf(request.url))) {
+        void Linking.openURL(request.url).catch(() => {});
+      }
+      return false;
+    },
+    [],
+  );
+
+  const handleMessage = useCallback((event: WebViewMessageEvent) => {
+    const { data, url } = event.nativeEvent;
+    // A new document, whatever it is: the previous page's GPS watch and
+    // screen hold have no owner any more. (Not `onLoadStart`, which also
+    // fires for history changes inside one document; see document-start.ts.)
+    if (isDocumentStart(data)) {
+      hostRef.current?.pageReloaded();
+      return;
+    }
+    // Commands are accepted only from our own pages: the bridge hands out
+    // location, so a page that slipped past the navigation check (a
+    // redirect) must not be able to drive it.
+    if (!isSiteUrl(url)) return;
+    hostRef.current?.handleMessage(data);
+  }, []);
+
+  const handleNavigationStateChange = useCallback(
+    (navigation: WebViewNavigation) => {
+      canGoBackRef.current = navigation.canGoBack;
+      // Android allows a navigation the app did not answer in time
+      // (react-native-webview waits 250 ms for onShouldStartLoadWithRequest),
+      // so another site can end up loaded here. Its commands are refused,
+      // but it must not inherit a GPS watch either: a page that defines
+      // `__bikemapNative.receive` would be handed the rider's positions.
+      const scheme = schemeOf(navigation.url);
+      const isWebPage = scheme === 'http:' || scheme === 'https:';
+      if (isWebPage && !isSiteUrl(navigation.url)) {
+        hostRef.current?.pageReloaded();
+      }
+    },
+    [],
+  );
+
+  const handleLoadEnd = useCallback(() => {
+    setIsLoading(false);
+    hideSplash();
+  }, []);
+
+  const handleError = useCallback((event: WebViewErrorEvent) => {
+    const { code } = event.nativeEvent;
+    if (isCancelledLoad(Platform.OS, code)) return;
+    // Android replaces the page with its error page, which never announces
+    // itself; on iOS a failed navigation leaves the previous page running.
+    if (Platform.OS === 'android') hostRef.current?.pageReloaded();
+    setFailure(isOfflineError(Platform.OS, code) ? 'offline' : 'error');
+    hideSplash();
+  }, []);
+
+  const handleHttpError = useCallback((event: WebViewHttpErrorEvent) => {
+    // A missing image or tile is not a broken page; a failed document is.
+    if (!isSiteUrl(event.nativeEvent.url)) return;
+    if (event.nativeEvent.statusCode >= 500) setFailure('error');
+  }, []);
+
+  const retry = useCallback(() => {
+    setFailure(null);
+    setIsLoading(true);
+    webViewRef.current?.reload();
+  }, []);
+
+  return (
+    <View
+      style={[
+        styles.container,
+        {
+          paddingTop: insets.top,
+          paddingBottom: insets.bottom,
+          paddingLeft: insets.left,
+          paddingRight: insets.right,
+          backgroundColor: site.themeColor,
+        },
+      ]}
+    >
+      <View style={styles.page}>
+        <WebView<object>
+          key={webViewGeneration}
+          ref={webViewRef}
+          source={{ uri: startUrl }}
+          style={styles.webView}
+          injectedJavaScriptObject={INJECTED_OBJECT}
+          injectedJavaScriptBeforeContentLoaded={DOCUMENT_START_SCRIPT}
+          onMessage={handleMessage}
+          onLoadEnd={handleLoadEnd}
+          onNavigationStateChange={handleNavigationStateChange}
+          onShouldStartLoadWithRequest={handleShouldStartLoad}
+          onError={handleError}
+          onHttpError={handleHttpError}
+          onContentProcessDidTerminate={handleWebProcessGone}
+          onRenderProcessGone={handleWebProcessGone}
+          // Let every scheme reach onShouldStartLoadWithRequest. With the
+          // default list the library decides non-http links itself, behind a
+          // `canOpenURL` check that fails for mailto: and tel: unless the app
+          // declares them.
+          originWhitelist={['*']}
+          // The error screen below replaces the platform's own error page.
+          renderError={() => <View style={styles.cover} />}
+          // Lets the server and the page tell app traffic from browser traffic,
+          // and which app version it is talking to.
+          applicationNameForUserAgent={`BikemapApp/${appVersion} (${Platform.OS}; ${site.id})`}
+          // Location comes over the bridge, never from the WebView's own
+          // prompt (which WKWebView would show again on every launch).
+          geolocationEnabled={false}
+          // `target=_blank` loads here, where the navigation check above sees
+          // it, instead of in a second WebView nobody is showing.
+          setSupportMultipleWindows={false}
+          // A swipe from the screen edge pans the map; it must not also
+          // navigate.
+          allowsBackForwardNavigationGestures={false}
+          allowsLinkPreview={false}
+          // The page is an app screen, not a document: no rubber-banding, no
+          // pull to refresh, and no scaling by the system font size (which
+          // would reflow the map controls on Android).
+          bounces={false}
+          overScrollMode="never"
+          pullToRefreshEnabled={false}
+          textZoom={100}
+          setBuiltInZoomControls={false}
+          contentInsetAdjustmentBehavior="never"
+          automaticallyAdjustContentInsets={false}
+          domStorageEnabled
+          // Inspectable with chrome://inspect (Android) or Safari (iOS) in
+          // every build that is not headed for the stores.
+          webviewDebuggingEnabled={appVariant !== 'production'}
+        />
+        {isLoading && !failure && (
+          <View style={styles.cover} pointerEvents="none">
+            <ActivityIndicator size="large" color="#1f2937" />
+          </View>
+        )}
+        {failure && (
+          <View style={styles.cover}>
+            <Text style={styles.errorTitle}>
+              {failure === 'offline'
+                ? 'You’re offline'
+                : `Can’t reach ${site.name}`}
+            </Text>
+            <Text style={styles.errorBody}>
+              {failure === 'offline'
+                ? 'The map needs a connection to load. Check your signal and try again.'
+                : 'Something went wrong loading the map. Try again in a moment.'}
+            </Text>
+            <Pressable
+              onPress={retry}
+              style={styles.retryButton}
+              accessibilityRole="button"
+            >
+              <Text style={styles.retryLabel}>Try again</Text>
+            </Pressable>
+          </View>
+        )}
+      </View>
+    </View>
+  );
+}
+
+function hideSplash(): void {
+  // Rejects when the splash is already gone, which is the state we want.
+  void SplashScreen.hideAsync().catch(() => {});
+}
+
+const PAGE_BACKGROUND = '#f3f4f6';
+
+const styles = StyleSheet.create({
+  container: { flex: 1 },
+  // Overlays cover the page only, so the safe areas keep the theme colour.
+  page: { flex: 1 },
+  webView: { flex: 1, backgroundColor: PAGE_BACKGROUND },
+  cover: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: 32,
+    backgroundColor: PAGE_BACKGROUND,
+  },
+  errorTitle: { fontSize: 18, fontWeight: '600', color: '#1f2937' },
+  errorBody: {
+    marginTop: 8,
+    textAlign: 'center',
+    color: '#4b5563',
+    lineHeight: 20,
+  },
+  retryButton: {
+    marginTop: 20,
+    paddingHorizontal: 20,
+    paddingVertical: 10,
+    borderRadius: 9999,
+    backgroundColor: '#2563eb',
+  },
+  retryLabel: { color: '#fff', fontWeight: '600' },
+});

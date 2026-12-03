@@ -4,17 +4,19 @@ The public map runs unchanged inside a React Native `WebView`. What changes is
 where device capabilities come from: in the browser the map uses
 `navigator.geolocation`, the Screen Wake Lock API and `deviceorientation`;
 inside the shell it asks the host for the same things over a small JSON
-protocol, so the host can use background location, `expo-keep-awake` and the
-device compass. Each capability is opt-in. A host that only provides location
+protocol, so the host can record rides with the screen off, and use
+`expo-keep-awake` and the device compass. Each capability is opt-in. A host that only provides location
 leaves the others on their web implementations.
 
 The page side lives in `src/platform/native/`. The protocol's single source of
 truth is [`src/platform/native/protocol.ts`](../../src/platform/native/protocol.ts);
 this guide restates it for the native implementer. **Change them together.**
-Version 1 is provisional until it has been exercised by a real Expo host. The
-host implementation is not yet linked from this repository; add its location
-here when it exists. Once native builds ship, incompatible protocol changes
-must increment `PROTOCOL_VERSION`.
+The host is the Expo app in [`native/`](../../native/README.md): its
+`src/bridge/host.ts` answers these messages and imports `protocol.ts` directly,
+so the two sides are type-checked against each other. After changing the
+protocol run `pnpm check` in `native/` as well. Version 1 is provisional until
+that app has been exercised on real devices. Once native builds ship,
+incompatible protocol changes must increment `PROTOCOL_VERSION`.
 
 ## 1. Supply host metadata before the first device action
 
@@ -22,11 +24,14 @@ Use `injectedJavaScriptObject` on the WebView:
 
 ```tsx
 <WebView
-  source={{ uri: 'https://bikechatt.com/' }}
+  source={{ uri: 'https://www.bikechatt.com/' }}
   injectedJavaScriptObject={{
     bikemap: {
       protocolVersion: 1,
-      capabilities: { geolocation: true, keepAwake: true, heading: true, share: true },
+      capabilities: {
+        geolocation: true, keepAwake: true, heading: true, share: true,
+        backgroundRecording: true,
+      },
     },
   }}
   onMessage={handleMessage}
@@ -51,6 +56,16 @@ a different backend.
 
 `share` is optional (defaults to off). Without it the page keeps blob downloads
 and clipboard sharing, so provide it for a complete WebView integration.
+`backgroundRecording` is optional too (defaults to off): without it the page
+records a ride from its own position watch, as in a browser, and nothing is
+recorded while the page cannot run.
+
+Both were added to version 1 after its first hosts, as optional capabilities
+and new message types only, so old apps and new pages (and the reverse) keep
+working with each other: a page only sends `recording/*` to a host that
+claims the capability, a host that does not know a command drops it, and a
+page drops events it does not know. That is the rule for any later addition;
+changing the meaning of an existing message needs a new `PROTOCOL_VERSION`.
 An incompatible protocol uses browser services. Presence of the WebView channel
 suppresses installation prompts and service-worker registration even before
 metadata arrives or when the host uses an incompatible protocol.
@@ -78,6 +93,19 @@ the channel without them, so the host may share it with other traffic. It also
 checks each event's payload (a fix needs finite `lng`, `lat`, `accuracy` and
 `timestamp`; an error needs one of the three codes; a heading needs a number)
 and drops anything malformed rather than letting it reach the map or a ride.
+
+The host must release a page's watches and screen hold when the WebView loads
+a new document, and must not mistake a history change for one. The WebView's
+`onLoadStart` is not that signal: on Android it also fires for every
+`history.pushState` / `replaceState`, which the page does whenever a rider
+selects a trail, and on iOS for same-document hash navigations. The Expo app
+injects a script that announces each document once
+(`native/src/bridge/document-start.ts`).
+
+Compare the page's origin, not a URL prefix, before accepting a command, and
+load the origin production answers on after redirects: the apex domains
+redirect to `www.`, and a host that trusts only the one it was configured
+with will treat its own site as foreign.
 
 A `message` event that was posted by another *window* (an iframe on the page)
 is ignored: the host's deliveries arrive with no `event.source`, a frame's
@@ -121,8 +149,13 @@ and the host must honour it.
 `error` is `{ code: "permission-denied" | "unavailable" | "timeout", message: string }`.
 
 `expo-location` maps directly: `coords.longitude/latitude/accuracy/altitude/
-altitudeAccuracy/speed/heading` and `timestamp`. Send `null`, not `-1`, for
-values the device doesn't have.
+altitudeAccuracy/speed/heading` and `timestamp`. Send `null`, not the
+platform's placeholder, for values the device doesn't have: iOS reports `-1`,
+and Android reports an altitude of `0` with a vertical accuracy of `0`
+(`native/src/adapters/location-fix.ts`). On iOS, never have two
+`requestForegroundPermissionsAsync()` calls in flight: only the last one
+settles, and the page's first locate tap sends a watch and a single-fix
+request together.
 
 ### Keep awake
 
@@ -158,7 +191,77 @@ Pairs with `Location.watchHeadingAsync` (`magHeading`) from `expo-location`.
 
 | Host → page | Meaning |
 |---|---|
-| `{ type: "share/result", requestId, ok }` | The sheet closed. `ok: false` when it was dismissed or sharing failed; the page then shows "Could not export GPX" / "Could not share link". There is no page-side timeout: a sheet stays open as long as the rider likes, so always answer. |
+| `{ type: "share/result", requestId, ok }` | The sheet closed. `ok: false` when sharing failed (the file could not be written, the sheet could not be shown); the page then shows "Could not export GPX" / "Could not share link". A sheet the rider dismissed is `ok: true`: neither platform reliably tells a dismissal from a completed share, and backing out is not an error to report. There is no page-side timeout: a sheet stays open as long as the rider likes, so always answer. |
+
+### Ride recording
+
+Only for a host claiming `backgroundRecording`. These messages, not
+`geolocation/watch`, say that a ride is being recorded: the location marker
+holds a watch too, before a ride and after it ends.
+
+| Page → host | Meaning |
+|---|---|
+| `{ type: "recording/start", requestId, recordingId, startedAt }` | The rider pressed Record (or continued a recovered ride). `recordingId` is a page-generated UUID (at most 64 characters), `startedAt` Unix ms. The host asks for "while using" location (never "Always"; see "Lifecycle" below), then starts its background task, and answers with `recording/state`. A start for the recording already open is answered without asking again; a different one replaces it. |
+| `{ type: "recording/pause", recordingId, at }` / `{ type: "recording/resume", recordingId, at }` | Manual pause boundaries, Unix ms. The host stores no fix whose own timestamp falls inside a pause. Auto-pause stays the page's: it is derived from the fixes' speeds. |
+| `{ type: "recording/stop", recordingId }` | The ride ended (saved, too short, or abandoned after a failure). Sent only once the page holds every point it needs. The host stops its task and deletes what it stored. |
+| `{ type: "recording/ack", recordingId, throughSeq }` | The page has saved (IndexedDB checkpoint) every fix through `throughSeq`. The host may drop them. |
+| `{ type: "recording/sync", requestId }` | What recording does the host have open? Sent once on load. |
+| `{ type: "recording/replay", requestId, recordingId, afterSeq }` | Send every stored fix after `afterSeq`, then `recording/replayed`. |
+
+| Host → page | Meaning |
+|---|---|
+| `{ type: "recording/state", requestId, recording }` | Answers `start` and `sync`. `recording` is null when none is open (or a start was cancelled), else `{ recordingId, status, mode, startedAt, lastSeq, ackedSeq, pauses, isTruncated }`: `status` is `recording`, `paused` or `interrupted` (the app was killed and the host no longer records it), `mode` is `background` or `foreground`, `pauses` is a list of `{ startedAt, endedAt }` with `endedAt` null while a pause lasts. |
+| `{ type: "recording/fixes", recordingId, firstSeq, fixes }` | Consecutive stored fixes: `fixes[i]` has sequence number `firstSeq + i`. Each keeps its original `timestamp`. At most 500 per message. |
+| `{ type: "recording/replayed", requestId, recordingId, throughSeq, isOpen }` | A replay is complete: every fix through `throughSeq` was sent before this message. `isOpen: false` when the host no longer has the recording. |
+
+**Modes.** `background`: the host's stored fixes are the ride; the page keeps
+its watch for the marker but takes no points from it. `foreground`:
+location was refused or the task would not start, so the page records from
+its own watch exactly as in a browser (with location refused, that watch
+fails too and the ride ends), and the "gap in track" warning applies. The
+page records from its watch from the first fix while the host is still asking
+for permission, and drops any host fix not newer than the last point it has.
+
+**One authority.** The host's journal is the authority for an open
+background recording: its status, its pause boundaries and its fixes. Fixes
+are numbered from 1 per recording, never reused, and written to disk before
+anyone is told about them. The host drops repeats and out-of-order fixes by
+timestamp, fixes inside a manual pause, and anything past its bound (100,000
+unacknowledged fixes, about 27 hours; it then sets `isTruncated` and stops
+the task, because nobody is collecting them).
+
+**Delivery.** While the app is in the foreground the host streams new fixes
+as they are stored. In the background it streams nothing (a suspended
+WebView would queue every call) and sends the backlog when the app returns.
+The page applies a fix once per sequence number. A batch that skips numbers
+means one was lost in delivery, and the page asks for a `replay` from the
+last number it applied. A replay may start later than asked when the host
+has already dropped acknowledged fixes. Every ten seconds the page saves a
+checkpoint that records the last sequence number it applied, then
+acknowledges that number, so an acknowledged fix is always on disk on one
+side or the other.
+
+**Lifecycle.** A recording outlives the page and the host's WebView: a
+reload or a killed web process does not end it, only `recording/stop` does.
+On load the page sends `recording/sync`. If the host has a recording open,
+the page adopts it: it restores the checkpoint when the ids match, replays
+from that checkpoint's sequence number, and only then applies a manual pause
+the host reports (the replay may carry fixes from before it). Finish replays
+once more before saving, then stops the host.
+
+The app asks only for "while using" location. A ride started in the
+foreground keeps its updates with the screen off through the `location`
+background mode (iOS, with the location indicator) and a location
+foreground service (Android, with a notification), but nothing relaunches
+an app the OS has killed. So a killed app ends the ride: on the next launch
+the host finds the recording open with its task not running, marks it
+`interrupted` and does not restart it (that would join two rides across the
+gap). The page collects it instead: it replays the stored fixes into its
+in-progress record, saves that, stops the host, and shows its usual crash
+recovery ("Continue" / "Save it"). If the host cannot answer, or the save
+fails, the host keeps its copy for the next load. A recording whose task is
+still running at launch (the process, or Android's foreground service,
+outlived the screen) carries on as before.
 
 ## 4. Foreground-only host sketch
 
@@ -228,38 +331,23 @@ async function handle(ref, subs, msg) {
 }
 ```
 
-This sketch only demonstrates the foreground protocol. `watchPositionAsync`
-does not provide background updates. The native Expo host is separate work; the
-contract above and the page-side tests define the messages it must implement,
-including the share sheet. Add the host location here when it lands.
+This sketch only demonstrates the foreground protocol; the real host is
+`native/src/bridge/host.ts`, with the Expo modules behind
+`native/src/adapters/`.
 
-### Background recording requires a separate host contract
+### Background recording
 
-[Expo documents `watchPositionAsync` as foreground-only](https://docs.expo.dev/versions/latest/sdk/location/#locationwatchpositionasyncoptions-callback-errorhandler).
-Screen-off recording needs `TaskManager` and `startLocationUpdatesAsync`, the
-platform background permissions, and a development build rather than Expo Go.
-A live WebView callback alone is not durable recording storage.
-
-Before advertising background recording, implement and test these together in
-the host and a versioned protocol extension:
-
-- Explicit recording start, pause, resume and stop with a stable recording ID.
-  `geolocation/watch` cannot stand in for recording intent: the marker retains
-  that subscription after following is turned off and after a ride ends.
-- Native durable storage of ordered fixes while the WebView is suspended or
-  terminated; acknowledge persisted batches, replay on reconnect, and deduplicate
-  by recording ID and sequence. Retain the original fix timestamps.
-- Recovery into the web ride history after reload, with one authority for the
-  recording state and its pause boundaries. IndexedDB alone cannot checkpoint
-  fixes that never reached the suspended page.
-- Native cleanup on stop and WebView/process disposal, including cancellation of
-  location subscriptions still being created asynchronously.
-- Physical iOS and Android checks: screen lock, app switch, revoked permission,
-  delayed/batched fixes, reload/process loss, recovery, and stop releasing the
-  background task while foreground location remains available.
-
-Version 1 currently covers foreground device services. It does not claim to
-solve those background lifecycle requirements.
+[`watchPositionAsync` is foreground-only](https://docs.expo.dev/versions/latest/sdk/location/#locationwatchpositionasyncoptions-callback-errorhandler).
+The Expo app records with the screen off through a separate path, described
+in "Ride recording" above: a location task defined at module scope
+(`native/src/adapters/recording-task.ts`, imported first from `index.ts`:
+TaskManager delivers only to tasks defined at load), started with
+`startLocationUpdatesAsync` under "while using" permission and an Android
+foreground-service notification (`native/src/adapters/background-location.ts`). It stores fixes in a journal
+of two files in the document directory (`native/src/adapters/journal-files.ts`
+over the pure `native/src/recording/journal.ts`), and
+`native/src/recording/controller.ts` answers the `recording/*` messages. This
+needs a development build, not Expo Go.
 
 ## 5. Testing the page side without a device
 
@@ -290,8 +378,12 @@ transport and each service against a fake transport.
 ## 6. What the page does not do
 
 - It never requests location, keep-awake or the compass on load; only on the
-  locate button, Record, or the compass mode tap.
+  locate button, Record, or the compass mode tap. The one exception is a ride
+  the host is still recording: the page resumes it on load (its permissions
+  were granted when it started).
 - It does not send a hello/handshake. Validated injected metadata is the
-  announcement; service selection happens on the first device action.
-- Foreground rides are stored in the WebView's IndexedDB; settings use cookies.
-  Durable background recording requires the host extension described above.
+  announcement; service selection happens on the first device action. The
+  `recording/sync` on load is a query that prompts for nothing.
+- Rides are stored in the WebView's IndexedDB; settings use cookies. While a
+  ride is recorded in the background, the host's journal holds the fixes the
+  page has not yet saved.

@@ -226,3 +226,142 @@ describe('createNativePlatform', () => {
     ]);
   });
 });
+
+describe('native recording service', () => {
+  const RECORDING = {
+    protocolVersion: PROTOCOL_VERSION,
+    capabilities: { ...ALL.capabilities, backgroundRecording: true },
+  };
+  const SNAPSHOT = {
+    recordingId: 'ride-1',
+    status: 'recording' as const,
+    mode: 'background' as const,
+    startedAt: 1000,
+    lastSeq: 0,
+    ackedSeq: 0,
+    pauses: [],
+    isTruncated: false,
+  };
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('is the web no-op for a host without the capability', async () => {
+    const bridge = fakeTransport();
+    const platform = createNativePlatform(ALL, bridge.transport);
+    expect(platform.recording.isBackgroundCapable()).toBe(false);
+    await expect(platform.recording.start('ride-1', 1000)).resolves.toBe(
+      'foreground',
+    );
+    await expect(platform.recording.sync()).resolves.toBeNull();
+    platform.recording.stop('ride-1');
+    expect(bridge.sent).toEqual([]);
+  });
+
+  it('starts a recording and resolves with the mode the host gave', async () => {
+    const bridge = fakeTransport();
+    const { recording } = createNativePlatform(RECORDING, bridge.transport);
+    expect(recording.isBackgroundCapable()).toBe(true);
+    const mode = recording.start('ride-1', 1000);
+    expect(bridge.sent).toEqual([
+      {
+        type: 'recording/start',
+        requestId: 1,
+        recordingId: 'ride-1',
+        startedAt: 1000,
+      },
+    ]);
+    // Someone else's answer is not ours.
+    bridge.emit({ type: 'recording/state', requestId: 9, recording: SNAPSHOT });
+    bridge.emit({ type: 'recording/state', requestId: 1, recording: SNAPSHOT });
+    await expect(mode).resolves.toBe('background');
+  });
+
+  it('records in the foreground when the host answers with nothing', async () => {
+    const bridge = fakeTransport();
+    const { recording } = createNativePlatform(RECORDING, bridge.transport);
+    const mode = recording.start('ride-1', 1000);
+    bridge.emit({ type: 'recording/state', requestId: 1, recording: null });
+    await expect(mode).resolves.toBe('foreground');
+  });
+
+  it('sends lifecycle commands without waiting for answers', () => {
+    const bridge = fakeTransport();
+    const { recording } = createNativePlatform(RECORDING, bridge.transport);
+    recording.pause('ride-1', 5);
+    recording.resume('ride-1', 6);
+    recording.acknowledge('ride-1', 3);
+    recording.stop('ride-1');
+    expect(bridge.sent).toEqual([
+      { type: 'recording/pause', recordingId: 'ride-1', at: 5 },
+      { type: 'recording/resume', recordingId: 'ride-1', at: 6 },
+      { type: 'recording/ack', recordingId: 'ride-1', throughSeq: 3 },
+      { type: 'recording/stop', recordingId: 'ride-1' },
+    ]);
+  });
+
+  it('syncs, and gives up on a host that never answers', async () => {
+    vi.useFakeTimers();
+    const bridge = fakeTransport();
+    const { recording } = createNativePlatform(RECORDING, bridge.transport);
+    const first = recording.sync();
+    bridge.emit({ type: 'recording/state', requestId: 1, recording: SNAPSHOT });
+    await expect(first).resolves.toEqual(SNAPSHOT);
+    const second = recording.sync();
+    await vi.advanceTimersByTimeAsync(10_000);
+    await expect(second).resolves.toBeNull();
+  });
+
+  it('delivers replayed batches before resolving with the last sequence number', async () => {
+    const bridge = fakeTransport();
+    const { recording } = createNativePlatform(RECORDING, bridge.transport);
+    const batches: number[] = [];
+    recording.onFixes((batch) => batches.push(batch.firstSeq));
+    const replayed = recording.replay('ride-1', 2);
+    expect(bridge.sent[0]).toEqual({
+      type: 'recording/replay',
+      requestId: 1,
+      recordingId: 'ride-1',
+      afterSeq: 2,
+    });
+    bridge.emit({
+      type: 'recording/fixes',
+      recordingId: 'ride-1',
+      firstSeq: 3,
+      fixes: [FIX],
+    });
+    bridge.emit({
+      type: 'recording/replayed',
+      requestId: 1,
+      recordingId: 'ride-1',
+      throughSeq: 3,
+      isOpen: true,
+    });
+    await expect(replayed).resolves.toBe(3);
+    expect(batches).toEqual([3]);
+
+    const gone = recording.replay('ride-1', 3);
+    bridge.emit({
+      type: 'recording/replayed',
+      requestId: 2,
+      recordingId: 'ride-1',
+      throughSeq: 3,
+      isOpen: false,
+    });
+    await expect(gone).resolves.toBeNull();
+  });
+
+  it('settles requests when the bridge is gone', async () => {
+    const { recording } = createNativePlatform(RECORDING, {
+      send: () => {
+        throw new Error('no bridge');
+      },
+      onEvent: () => () => {},
+    });
+    await expect(recording.start('ride-1', 1)).resolves.toBe('foreground');
+    await expect(recording.sync()).resolves.toBeNull();
+    await expect(recording.replay('ride-1', 0)).resolves.toBeNull();
+    expect(() => recording.stop('ride-1')).not.toThrow();
+  });
+});

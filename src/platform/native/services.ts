@@ -6,12 +6,15 @@ import type {
   PlatformServices,
   PositionError,
   PositionFix,
+  RecordedFixBatch,
+  RecordingService,
+  RecordingSnapshot,
   ShareOutcome,
   ShareService,
   Unsubscribe,
 } from '../types';
 import { createWebPlatform } from '../web';
-import type { NativeHostInfo } from './protocol';
+import type { NativeHostInfo, PageEvent } from './protocol';
 import {
   type BridgeTransport,
   createReactNativeWebViewTransport,
@@ -261,6 +264,130 @@ function createNativeShare(transport: BridgeTransport): ShareService {
   };
 }
 
+// A replay of a long ride is a few hundred kilobytes over the bridge; the
+// timeout is for a host that never answers, not a slow one.
+const REPLAY_TIMEOUT_MS = 15_000;
+
+function createNativeRecording(transport: BridgeTransport): RecordingService {
+  let nextRequestId = 1;
+
+  function trySend(command: Parameters<BridgeTransport['send']>[0]): boolean {
+    try {
+      transport.send(command);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  /** Send a request and wait for the event that answers it. */
+  function request<T>(
+    send: (requestId: number) => Parameters<BridgeTransport['send']>[0],
+    match: (event: PageEvent, requestId: number) => T | undefined,
+    fallback: T,
+    timeoutMs: number | null,
+  ): Promise<T> {
+    const requestId = nextRequestId++;
+    return new Promise<T>((resolve) => {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const stop = transport.onEvent((event) => {
+        const answer = match(event, requestId);
+        if (answer === undefined) return;
+        if (timer !== undefined) clearTimeout(timer);
+        stop();
+        resolve(answer);
+      });
+      if (timeoutMs !== null) {
+        timer = setTimeout(() => {
+          stop();
+          resolve(fallback);
+        }, timeoutMs);
+      }
+      if (!trySend(send(requestId))) {
+        if (timer !== undefined) clearTimeout(timer);
+        stop();
+        resolve(fallback);
+      }
+    });
+  }
+
+  return {
+    isBackgroundCapable: () => true,
+
+    // No timeout: the host may be showing one or two permission prompts,
+    // and the recorder reads its own watch until this settles.
+    start(recordingId, startedAt) {
+      return request(
+        (requestId) => ({
+          type: 'recording/start',
+          requestId,
+          recordingId,
+          startedAt,
+        }),
+        (event, requestId) =>
+          event.type === 'recording/state' && event.requestId === requestId
+            ? event.recording?.recordingId === recordingId
+              ? event.recording.mode
+              : 'foreground'
+            : undefined,
+        'foreground',
+        null,
+      );
+    },
+    pause(recordingId, at) {
+      trySend({ type: 'recording/pause', recordingId, at });
+    },
+    resume(recordingId, at) {
+      trySend({ type: 'recording/resume', recordingId, at });
+    },
+    stop(recordingId) {
+      trySend({ type: 'recording/stop', recordingId });
+    },
+    acknowledge(recordingId, throughSeq) {
+      trySend({ type: 'recording/ack', recordingId, throughSeq });
+    },
+    sync() {
+      return request<RecordingSnapshot | null>(
+        (requestId) => ({ type: 'recording/sync', requestId }),
+        (event, requestId) =>
+          event.type === 'recording/state' && event.requestId === requestId
+            ? event.recording
+            : undefined,
+        null,
+        RESPONSE_TIMEOUT_MS,
+      );
+    },
+    replay(recordingId, afterSeq) {
+      return request<number | null>(
+        (requestId) => ({
+          type: 'recording/replay',
+          requestId,
+          recordingId,
+          afterSeq,
+        }),
+        (event, requestId) =>
+          event.type === 'recording/replayed' && event.requestId === requestId
+            ? event.isOpen
+              ? event.throughSeq
+              : null
+            : undefined,
+        null,
+        REPLAY_TIMEOUT_MS,
+      );
+    },
+    onFixes(handler: (batch: RecordedFixBatch) => void) {
+      return transport.onEvent((event) => {
+        if (event.type !== 'recording/fixes') return;
+        handler({
+          recordingId: event.recordingId,
+          firstSeq: event.firstSeq,
+          fixes: event.fixes,
+        });
+      });
+    },
+  };
+}
+
 /**
  * Services fulfilled by the native host over the bridge. A capability the
  * host does not claim keeps the browser implementation, so a shell that only
@@ -285,5 +412,8 @@ export function createNativePlatform(
       ? createNativeHeading(transport)
       : web.heading,
     share: host.capabilities.share ? createNativeShare(transport) : web.share,
+    recording: host.capabilities.backgroundRecording
+      ? createNativeRecording(transport)
+      : web.recording,
   };
 }

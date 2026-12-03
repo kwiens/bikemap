@@ -111,7 +111,7 @@ src/
 │   ├── context.tsx        # PlatformProvider / usePlatform (default: web)
 │   ├── position-watch.ts  # One shared, ref-counted GPS stream
 │   ├── web/               # Browser implementations
-│   └── native/            # React Native WebView bridge (Expo shell)
+│   └── native/            # React Native WebView bridge (page side)
 ├── utils/
 │   ├── map.ts             # Map layer plumbing, selection, bounds, geocoding
 │   ├── terrain-rgb.ts     # Shared Terrain-RGB decode + tile math
@@ -383,9 +383,12 @@ clicked way, those stats drive the pane's **headline numbers** (via
 
 ### Platform services (GPS, keep-awake, compass)
 
-The map runs in a browser today and inside an Expo (React Native WebView) shell
-later, where the native side provides background location, keep-awake and the
-compass. Everything that touches a device capability goes through
+The map runs in a browser and inside the Expo app in `native/` (a React Native
+WebView), where the native side provides GPS, keep-awake, the compass and the
+share sheet. `native/` is its own package with its own pnpm root, lockfile and
+checks (`cd native && pnpm check`); the root `pnpm check` ignores it, and its
+own [`AGENTS.md`](native/AGENTS.md) and [`README.md`](native/README.md) cover
+building it. Everything that touches a device capability goes through
 `src/platform/`:
 
 - **`types.ts`** defines the contracts: `GeolocationService`, `PositionWatch`,

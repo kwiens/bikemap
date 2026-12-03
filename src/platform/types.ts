@@ -119,6 +119,77 @@ export interface ShareService {
   shareLink(url: string): Promise<ShareOutcome>;
 }
 
+/** `background`: the host records with the screen off and replays the
+ *  fixes. `foreground`: the page records from its own position watch, as in
+ *  a browser, and nothing is recorded while it cannot run. */
+export type RecordingMode = 'background' | 'foreground';
+
+/** `interrupted`: the app was killed and the host is no longer recording.
+ *  Without background permission nothing restarts it; its stored fixes wait
+ *  for the page to collect them into crash recovery. */
+export type RecordingStatus = 'recording' | 'paused' | 'interrupted';
+
+/** A manual pause, Unix ms. `endedAt` is null while it lasts. */
+export interface RecordingPause {
+  startedAt: number;
+  endedAt: number | null;
+}
+
+/** The host's view of a recording: the authority for its status, pause
+ *  boundaries and stored fixes while it runs in the background. */
+export interface RecordingSnapshot {
+  recordingId: string;
+  status: RecordingStatus;
+  mode: RecordingMode;
+  /** Unix ms, as the page sent it. */
+  startedAt: number;
+  /** Sequence number of the newest stored fix; 0 before the first. */
+  lastSeq: number;
+  /** The page has saved every fix through this one. */
+  ackedSeq: number;
+  pauses: RecordingPause[];
+  /** Storage reached its bound and newer fixes were not kept. */
+  isTruncated: boolean;
+}
+
+/** Stored fixes, in order: `fixes[i]` has sequence number `firstSeq + i`.
+ *  A null is a fix that failed validation; its number is still used. */
+export interface RecordedFixBatch {
+  recordingId: string;
+  firstSeq: number;
+  fixes: ReadonlyArray<PositionFix | null>;
+}
+
+/**
+ * Ride recording that survives the page not running. Only the native shell
+ * implements it; in a browser `isBackgroundCapable()` is false, `start`
+ * resolves `foreground` and the recorder reads its own position watch.
+ */
+export interface RecordingService {
+  isBackgroundCapable(): boolean;
+  /** Ask the host to record. Resolves with the mode the host could give (it
+   *  asks for background location permission first); the page records from
+   *  its own watch until then. */
+  start(recordingId: string, startedAt: number): Promise<RecordingMode>;
+  pause(recordingId: string, at: number): void;
+  resume(recordingId: string, at: number): void;
+  /** End the recording and discard what the host stored. Send only once the
+   *  page holds every fix it needs. */
+  stop(recordingId: string): void;
+  /** Every fix through `throughSeq` is saved on the page's side. */
+  acknowledge(recordingId: string, throughSeq: number): void;
+  /** The recording the host has open, if any. */
+  sync(): Promise<RecordingSnapshot | null>;
+  /**
+   * Have the host send every stored fix after `afterSeq` through `onFixes`.
+   * Resolves once they have all been delivered, with the last sequence
+   * number sent, or null when the host no longer has the recording or did
+   * not answer in time.
+   */
+  replay(recordingId: string, afterSeq: number): Promise<number | null>;
+  onFixes(handler: (batch: RecordedFixBatch) => void): Unsubscribe;
+}
+
 export interface PlatformServices {
   /** Which side fulfils the services. UI may differ (e.g. no install prompt
    *  inside the native shell). */
@@ -128,4 +199,5 @@ export interface PlatformServices {
   keepAwake: KeepAwakeService;
   heading: HeadingService;
   share: ShareService;
+  recording: RecordingService;
 }

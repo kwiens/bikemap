@@ -1,0 +1,11 @@
+# The Expo app is its own pnpm root, separate from the web app at the
+# repository root: nothing is shared at install time, and this lockfile only
+# moves when the app's dependencies change. Without this file pnpm would walk
+# up and install into the web app's workspace.
+packages:
+  - .
+
+# Expo supports pnpm's isolated layout, but React Native libraries with
+# native code (the next one here is @rnmapbox/maps) still assume a flat
+# node_modules often enough that Expo's own advice is to hoist.
+nodeLinker: hoisted

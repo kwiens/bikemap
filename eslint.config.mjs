@@ -16,6 +16,8 @@ export default defineConfig([
     '.vercel/**',
     'public/**',
     'next-env.d.ts',
+    // The Expo app is its own package; `pnpm check` in native/ covers it.
+    'native/**',
     // Payload generates these files. Linting them creates churn that cannot be
     // fixed at the source.
     'src/payload-types.ts',

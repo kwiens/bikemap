@@ -3,6 +3,7 @@ import type { PlatformServices } from '../types';
 import { createWebGeolocation } from './geolocation';
 import { createWebHeading } from './heading';
 import { createWebKeepAwake } from './keep-awake';
+import { createWebRecording } from './recording';
 import { createWebShare } from './share';
 
 /** The browser implementation: what the public site and the PWA run on. */
@@ -15,5 +16,6 @@ export function createWebPlatform(): PlatformServices {
     keepAwake: createWebKeepAwake(),
     heading: createWebHeading(),
     share: createWebShare(),
+    recording: createWebRecording(),
   };
 }

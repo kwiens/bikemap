@@ -1,0 +1,92 @@
+{
+  "cli": {
+    "version": ">= 27.0.0",
+    "appVersionSource": "remote"
+  },
+  "build": {
+    "base": {
+      "pnpm": "11.0.6",
+      "env": {
+        "BIKEMAP_CITY": "chattanooga"
+      }
+    },
+    "development": {
+      "extends": "base",
+      "developmentClient": true,
+      "distribution": "internal",
+      "environment": "development",
+      "channel": "development",
+      "env": {
+        "APP_VARIANT": "development"
+      }
+    },
+    "development-simulator": {
+      "extends": "development",
+      "ios": {
+        "simulator": true
+      }
+    },
+    "preview": {
+      "extends": "base",
+      "distribution": "internal",
+      "environment": "preview",
+      "channel": "preview",
+      "env": {
+        "APP_VARIANT": "preview"
+      },
+      "android": {
+        "buildType": "apk"
+      }
+    },
+    "preview-simulator": {
+      "extends": "preview",
+      "ios": {
+        "simulator": true
+      }
+    },
+    "e2e": {
+      "extends": "preview",
+      "withoutCredentials": true,
+      "ios": {
+        "simulator": true
+      },
+      "android": {
+        "buildType": "apk"
+      }
+    },
+    "production": {
+      "extends": "base",
+      "environment": "production",
+      "channel": "production",
+      "autoIncrement": true,
+      "env": {
+        "APP_VARIANT": "production"
+      }
+    },
+    "bend-development": {
+      "extends": "development",
+      "env": {
+        "BIKEMAP_CITY": "bend",
+        "APP_VARIANT": "development"
+      }
+    },
+    "bend-preview": {
+      "extends": "preview",
+      "env": {
+        "BIKEMAP_CITY": "bend",
+        "APP_VARIANT": "preview"
+      }
+    },
+    "bend-production": {
+      "extends": "production",
+      "env": {
+        "BIKEMAP_CITY": "bend",
+        "APP_VARIANT": "production"
+      }
+    }
+  },
+  "submit": {
+    "production": {},
+    "bend-production": {}
+  }
+}

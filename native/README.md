@@ -1,0 +1,412 @@
+# Bikemap native app (Expo)
+
+The public map as an iOS and Android app. The web app runs unchanged inside a
+`react-native-webview`; this app supplies what a browser cannot do well:
+
+| Need | How |
+|---|---|
+| Accurate GPS | `expo-location` at `BestForNavigation`, streamed to the page over the bridge instead of the WebView's own geolocation prompt. |
+| Screen stays on while tracking or recording | `expo-keep-awake`, held while the page asks for it. |
+| Compass | `watchHeadingAsync`, for the map's heading-up mode. |
+| Sharing a GPX or a link | The system share sheet (`expo-sharing`, `Share`). |
+
+The bridge contract is [`../docs/guides/native-shell.md`](../docs/guides/native-shell.md).
+Its TypeScript source of truth is `../src/platform/native/protocol.ts`, which
+this app imports directly (as `@bikemap/platform/native/protocol`, through
+`metro.config.js` and `tsconfig.json`), so the two sides are type-checked
+against each other.
+
+## Layout
+
+```
+native/
+├── app.config.ts        # Per-city, per-variant app config; permissions; plugins
+├── eas.json             # Build profiles (development / preview / e2e / production, per city)
+├── .eas/workflows/      # preview.yml (build or update), e2e.yml (Maestro on simulator + emulator)
+├── .maestro/            # Maestro flows, run by e2e.yml
+├── scripts/expo-skill.mjs  # `pnpm skill`: Expo's agent skills, read on demand
+├── index.ts, App.tsx    # Entry: splash hold, safe areas, status bar
+├── metro.config.js      # Adds ../src/platform as a watch folder
+└── src/
+    ├── MapShell.tsx     # The WebView: navigation policy, recovery, error screen
+    ├── site.ts          # Which site this build wraps (from app.config `extra`)
+    ├── links.ts         # Deep links → pages of the site
+    ├── network-errors.ts
+    ├── bridge/host.ts   # Answers the page's commands; pure, tested
+    ├── recording/       # Background ride recording: journal + controller; pure, tested
+    └── adapters/        # expo-location (incl. the background task), keep-awake,
+                         # compass, share sheet, the journal's files
+```
+
+`ios/` and `android/` do not exist in the repository. Expo generates them at
+build time from `app.config.ts` (Continuous Native Generation).
+
+## Working on it
+
+This is its own package with its own lockfile. Install here, not at the
+repository root:
+
+```bash
+cd native
+pnpm install
+pnpm check      # typecheck + unit tests
+pnpm doctor     # expo-doctor
+```
+
+Three environment variables shape a build. `eas.json` sets the first two per
+profile:
+
+| Variable | Values | Effect |
+|---|---|---|
+| `BIKEMAP_CITY` | `chattanooga` (default), `bend` | Name, bundle id, URL scheme, site. Each city is a separate app. |
+| `APP_VARIANT` | `development`, `preview`, `production` (default) | `development` gets its own bundle id (`….dev`) and scheme so it installs beside the store app, and may load plain `http`. |
+| `BIKEMAP_SITE_URL` | any http(s) origin | Load another deployment instead of the city's production site. |
+
+A development build reads its config from the dev server, so the site can be
+switched without rebuilding:
+
+```bash
+BIKEMAP_SITE_URL=https://bikemap-git-my-branch.vercel.app pnpm start
+BIKEMAP_SITE_URL=http://192.168.1.20:3000 pnpm start    # the web dev server on your LAN
+```
+
+## Building, without a Mac
+
+Nothing here needs Xcode or Android Studio. Builds, signing and store
+uploads run on Expo's servers (EAS); the only local tools are Node, pnpm and
+`eas-cli`.
+
+### One-time setup
+
+```bash
+pnpm add -g eas-cli
+eas login
+eas init                       # creates the Expo project for Bike Chatt
+```
+
+Bike Chatt is the `@bikemap/bikechatt` project; its id is already in
+`CITIES.chattanooga.easProjectId` in `app.config.ts`. For Bend, run
+`BIKEMAP_CITY=bend eas init`: the config is dynamic, so `eas init` prints the
+id and exits with an error instead of writing it. Paste it into
+`CITIES.bend.easProjectId`. That id also switches on over-the-air updates.
+
+iOS needs an [Apple Developer Program](https://developer.apple.com/programs/)
+membership ($99/year; enrol on the web). Android needs nothing to build, and
+a Google Play developer account to publish.
+
+### Android: a development build on a phone
+
+```bash
+eas build --platform android --profile development
+```
+
+Install the APK from the QR code on the build page, then:
+
+```bash
+pnpm start                     # same Wi-Fi; or `pnpm start --tunnel`
+```
+
+Open the app and pick the dev server. The page is inspectable from desktop
+Chrome at `chrome://inspect` in every non-production build.
+
+### iOS: a development build on an iPhone
+
+```bash
+eas device:create              # choose "Website"; open the link on the iPhone and install the profile
+eas build --platform ios --profile development
+```
+
+Sign in to Apple when asked and let EAS create the certificate and
+provisioning profile; they are stored on Expo's servers, and no Mac is
+involved. Install from the QR code on the build page, enable Developer Mode on
+the phone (Settings → Privacy & Security), then `pnpm start` as above.
+
+Then run `eas credentials --platform ios` once and add an App Store Connect
+API key, so later builds and uploads need no Apple sign-in or 2FA prompt.
+
+Things that bite the first time:
+
+- On a new membership Apple can take a day or two to process a device, and
+  the first build fails until it does.
+- A new test device means a new provisioning profile: `eas build:resign`
+  adds it to an existing build without rebuilding.
+
+### iOS with no iPhone either
+
+`development-simulator` and `preview-simulator` build unsigned simulator apps
+(no Apple account needed). Expo's cloud simulators run them in a browser tab:
+
+```bash
+eas build --platform ios --profile preview-simulator
+eas simulator:start --platform ios --type agent-device --build-id <id>
+eas simulator:control screenshot.capture --output ./shot.png
+eas simulator:stop
+```
+
+Cloud simulators need a paid Expo plan and their commands are still marked
+experimental; check
+[the current docs](https://docs.expo.dev/eas/simulators/introduction/) before
+relying on the flags above. A simulator has no GPS hardware, so it proves
+layout and the bridge, not ride recording.
+
+### TestFlight and the stores
+
+```bash
+eas build --platform ios --profile production --auto-submit
+eas build --platform android --profile production --auto-submit
+```
+
+Build numbers are counted by EAS (`appVersionSource: remote`); the marketing
+version is `version` in `app.config.ts`.
+
+Background ride recording adds review steps on both stores:
+
+- **Google Play.** In Play Console, App content: the **foreground
+  service** declaration for type `location`: the rider starts a ride, the
+  service keeps recording it with the screen off, its notification shows
+  for the whole ride, and it ends when the ride does. Play asks for a short
+  video of exactly that (Record, the notification, locking the screen,
+  Finish). The app does not ask for `ACCESS_BACKGROUND_LOCATION`
+  (`blockedPermissions` keeps any library from adding it), so there is no
+  background-location declaration.
+- **App Store.** The `location` background mode needs a justification in
+  the review notes: rides are started by the rider and keep recording while
+  the screen is off, with the location indicator showing, under "while
+  using" permission only. The "while using" purpose string in
+  `app.config.ts` says so and must stay true. App Privacy answers: precise
+  location, linked to no identity, used for app functionality. Expect the
+  reviewer to try recording with the screen off.
+
+### Shipping a JavaScript-only change
+
+```bash
+APP_VARIANT=preview eas update --branch preview --message "Fix the retry button"
+```
+
+Set the same `APP_VARIANT` and `BIKEMAP_CITY` the target builds were made
+with. Updates are matched to builds by a fingerprint of the native project
+*and* the app config, and the update's config replaces the build's at
+runtime: without the variables the update is published as a production
+Chattanooga one, which no preview or Bend build will ever be offered.
+
+Anything that touches `app.config.ts` plugins, permissions or native
+dependencies needs a new build instead. The site itself is not part of this
+at all: it updates on every load.
+
+### Workflows
+
+Two EAS workflows, both started by hand because builds count against the
+plan's monthly quota:
+
+```bash
+eas workflow:run .eas/workflows/preview.yml   # ship to preview builds
+eas workflow:run .eas/workflows/e2e.yml       # Maestro smoke test, iOS + Android
+```
+
+`preview.yml` fingerprints the native project: where a preview build with
+the same native code exists it publishes an update to the `preview` channel,
+otherwise it builds. `e2e.yml` builds with the `e2e` profile (simulator and
+emulator, no signing credentials) and runs `.maestro/` against both; the
+screenshots and screen recordings are in each test job's "Maestro Test
+Results" artifact on expo.dev. That is the only automated way to watch the
+iOS app run without a Mac, and it needs a paid Expo plan: on the free plan
+`eas workflow:validate` rejects the Maestro jobs. Both workflows are
+Bike Chatt only for now.
+
+Maestro reads the WebView through the accessibility tree, so flows find
+elements by visible text; DOM ids and data attributes are not exposed on iOS.
+
+## How the pieces fit
+
+1. `MapShell` passes `injectedJavaScriptObject={{ bikemap: HOST_INFO }}`:
+   the protocol version and the capabilities this app provides. The page
+   reads it and routes its device needs over the bridge instead of the Web
+   APIs.
+2. The page posts commands with `window.ReactNativeWebView.postMessage`.
+   `MapShell` accepts them only from the site's own origins and hands each to
+   `createBridgeHost`, which validates it and drives the adapters. "The
+   site" is the configured host with and without `www.`: production serves
+   one and redirects the other, and a WebView that trusted only one of them
+   would send its own home page to the system browser.
+3. The host answers by injecting `window.__bikemapNative.receive(json)`.
+4. A new document (reload, navigation, a fresh web process) releases
+   everything the previous page held: GPS watch, compass, screen hold. The
+   app learns of one from a script it injects into every document, not from
+   `onLoadStart`: on Android that also fires for every `history.pushState`,
+   which the page does whenever a rider selects a trail.
+5. A ride is the exception: it is recorded by a background location task
+   (`src/adapters/recording-task.ts`, defined at module scope and imported
+   first from `index.ts`) into a journal on disk (`src/recording/journal.ts`),
+   and only the page's `recording/stop` ends it. A reload or a killed web
+   process does not: the next page adopts the ride and replays the fixes it
+   missed. A killed app does: without "Always" nothing restarts the task, so
+   on the next launch the host marks the ride interrupted and the page turns
+   what was stored into its usual crash recovery. See "Ride recording" in
+   `../docs/guides/native-shell.md`.
+
+Decisions worth knowing before changing `MapShell`:
+
+- **The WebView is inset by the safe areas**, not drawn under them. The page
+  pads itself with `env(safe-area-inset-*)`, which reads zero in an inset
+  view, so its controls sit where they do in a browser. Android WebViews
+  report those insets inconsistently edge to edge; going full-bleed needs
+  device testing first.
+- **A dead web process is replaced, not reloaded.** Both platforms kill a
+  backgrounded WebView's process under memory pressure, leaving a blank
+  view. `MapShell` remounts the WebView when the app is next active. The
+  page's in-memory state is gone at that point, which is why a ride in
+  progress relies on the page's IndexedDB checkpoints plus, while it is
+  recorded in the background, the host's journal.
+- **External links leave the app.** Only the site's origin loads in the
+  WebView; everything else goes to the system browser.
+- **No `WKAppBoundDomains`.** The page does not register its service worker
+  inside the app, so the restriction would buy nothing and would break
+  script injection on any page off the list.
+
+## First time on a device
+
+None of this code has run on a phone: the machine it was written on has no
+Mac and no Android SDK. Types, unit tests, both JS bundles and the generated
+native projects are checked; behaviour that only exists on a device is not.
+Check these first, in a preview build with the page open in `chrome://inspect`
+(Android):
+
+- **The bridge is up.** In the page console, `ReactNativeWebView.injectedObjectJson()`
+  returns the host info, and tapping locate sends `geolocation/watch` and
+  moves the dot. On iOS, the very first locate tap (permission prompt up)
+  must still produce a moving dot afterwards.
+- **A ride survives selecting a trail.** Start recording, select and deselect
+  trails (the page rewrites its URL each time): the dot keeps moving.
+- **Sharing.** Export a GPX and share a link; dismissing the sheet shows no
+  error toast.
+- **Leaving and returning.** An external link opens the browser, not the
+  WebView. Background the app for a while with other apps open; on return
+  the map is either still there or reloads, never blank.
+- **Android back.** Back walks the page's history, and leaves the app from
+  the first page. (`canGoBack` relies on an event after a same-document
+  `goBack()`; if back does nothing at the root, that is why.)
+- **Android keyboard.** Search inputs in the sidebar stay above the keyboard
+  on Android 15+, where edge-to-edge is enforced.
+- **Android without altitude.** Indoors on Wi-Fi positioning, the elevation
+  of a recorded ride does not dip to 0.
+- **Old Android WebViews.** Mapbox GL JS needs WebGL2; a device whose System
+  WebView has not been updated may show an empty map.
+- **Background recording.** Nothing about it has run on a device. Work
+  through "Checking background recording" below before a store build ships
+  with it.
+
+### Checking background recording
+
+Use a development or preview build (Expo Go cannot run the task), with the
+page in Safari's Web Inspector or `chrome://inspect`, outdoors or with a
+simulated route (Xcode's location simulation; Android Studio's emulator
+route playback). After each ride, compare the saved track with where you
+went.
+
+Both platforms:
+
+1. **Permission sequence.** Fresh install, tap Record: "while using", then
+   on Android 13+ the notification prompt, and nothing else (no "Always",
+   no settings page). The page console shows `recording/start` and a
+   `recording/state` with `mode: "background"`.
+2. **Screen off.** Record, lock the phone for 10 minutes while moving,
+   unlock: the track has no straight-line gap and no "gap in track" toast.
+3. **App switch.** Record, open another app (a map, the camera) for 5
+   minutes, return: same result.
+4. **Location refused.** Fresh install, refuse location at Record: the
+   page reports it cannot record, and no task or notification starts.
+5. **Reloaded page.** Record for a few minutes, then reload the page from
+   the inspector's console (`location.reload()`): the ride is still
+   recording, with no gap. Then the real case: record with the screen off
+   and open enough heavy apps that the system reclaims the WebView, until
+   returning shows the map reloading. The ride must still be recording with
+   a complete track.
+6. **Killed app.** Record a few minutes, then swipe the app away. iOS: the
+   recording stops there. Open the app: the recovery banner offers the ride,
+   with every point up to the swipe, and no task is running (no location
+   pill). Android: the foreground service may outlive the activity; if the
+   notification is still there, opening the app continues the ride with no
+   gap, otherwise it behaves like iOS. Also force-stop the app from
+   Settings (Android) mid-ride: recovery, as on iOS.
+7. **Stop releases everything.** Finish the ride: the location indicator
+   (iOS) or notification (Android) disappears within seconds, while the
+   blue dot keeps working in the foreground.
+8. **Pause.** Pause, lock the screen, move 500 m, unlock, resume: no points
+   and no distance for the paused stretch.
+9. **Revoked permission.** Mid-ride, switch location to "Never" in
+   Settings: the page ends the ride and keeps it for recovery; no task keeps
+   running afterwards.
+10. **Long ride.** Record two hours with the screen mostly off: battery
+    use is in line with other ride recorders, and Finish saves in a few
+    seconds.
+
+iOS only:
+
+- The blue location pill shows while recording in the background, and
+  disappears after Finish.
+- If iOS re-registers the task on the next launch after a kill (the
+  location pill appears at launch with a ride open), the ride continues with
+  the killed stretch as a gap instead of going to recovery. Note which one
+  happens; both keep the points.
+- Reboot mid-ride: opening the app afterwards offers the ride for
+  recovery.
+
+Android only:
+
+- The "Recording your ride" notification shows for the whole ride (Android
+  13+ only after the notification prompt was allowed) and tapping it opens
+  the app.
+- Battery saver and an aggressive OEM (Samsung, Xiaomi) do not stop the
+  foreground service within a 30-minute screen-off ride.
+- Android 14+: the foreground service starts from the foreground without a
+  `ForegroundServiceStartNotAllowedException` in `adb logcat`.
+
+## Native map: the plan
+
+The direction is native Mapbox tooling where it pays, and our own tile server
+later. Those pull in different directions, so the order matters:
+
+- **The Mapbox native SDK is only worth having while the basemap is
+  Mapbox-hosted.** With our own tiles it still requires an account and still
+  bills per monthly active user, and its offline system (TileStore) only
+  downloads Mapbox-hosted tilesets. Mapbox GL JS on the web has the same
+  shape: a token and a billed map load on every `Map`, whatever the tiles.
+- **So "own tile server" means MapLibre**, native (`@maplibre/maplibre-react-native`)
+  and web (MapLibre GL JS). MapLibre's offline packs work against any tile
+  server.
+- **Until then, a native map screen would use `@rnmapbox/maps`** (New
+  Architecture only, needs just the public token, builds on EAS with its
+  config plugin), written as a replaceable adapter: one module imports the
+  map library, behind an interface for camera, selection, layer visibility
+  and press events. If the first native map lands close to the tile switch,
+  skip `@rnmapbox/maps` and go straight to MapLibre rather than integrate two
+  native map libraries.
+- **A native map under a transparent WebView is not on the table.** It ships
+  in Cordova and Capacitor with custom touch routing; `react-native-webview`
+  has no touch pass-through.
+
+What keeps the switch cheap is mostly on the web side: one map-provider
+config per city (style URL, token, glyphs, sprite, DEM source and encoding,
+tile source URLs) instead of `mapbox://` references spread through the code,
+our own lines kept as runtime GeoJSON rather than baked into the Studio
+style, and no Mapbox-only style features (Standard, imports, slots).
+
+## Not done yet
+
+- **Background recording on a device.** Built and unit-tested, never run on
+  a phone: see "Checking background recording". It also needs the store
+  declarations under "TestFlight and the stores" before a production build.
+  A ride ends if the OS kills the app (no "Always", by decision); what was
+  recorded until then comes back as crash recovery.
+- **Universal links.** The app answers its own scheme (`bikechatt://…`).
+  Opening `https://bikechatt.com/…` links in the app needs
+  `apple-app-site-association` and `assetlinks.json` served by the site, which
+  in turn need the Apple team id and the signing fingerprints EAS creates on
+  the first builds.
+- **Offline maps.** See "Native map" above.
+- **Per-city artwork.** Both cities use the Bike Chatt mark
+  (`../scripts/generate-native-icons.mjs` renders `assets/` from the logo
+  SVGs).
+- **End-to-end tests beyond the smoke flow.** `.maestro/smoke.yaml` has not
+  run yet: it needs a paid plan. Recording can only be tested on a device
+  (simulators and emulators have no real GPS).

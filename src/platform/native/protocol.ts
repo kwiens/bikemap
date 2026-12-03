@@ -14,6 +14,10 @@ import type {
   PositionErrorCode,
   PositionFix,
   PositionOptions,
+  RecordingMode,
+  RecordingPause,
+  RecordingSnapshot,
+  RecordingStatus,
 } from '../types';
 
 export const PROTOCOL_VERSION = 1;
@@ -27,6 +31,10 @@ export interface NativeCapabilities {
   /** Share sheet for GPX files and links. Added after v1 shipped its first
    *  hosts, so it is optional and defaults to off. */
   share?: boolean;
+  /** The host records a ride while the page cannot run (screen off, app in
+   *  the background, web process killed) and replays the fixes. Optional for
+   *  the same reason as `share`. */
+  backgroundRecording?: boolean;
 }
 
 /**
@@ -65,7 +73,29 @@ export type HostCommand =
       mimeType: string;
       content: string;
     }
-  | { type: 'share/link'; requestId: number; url: string };
+  | { type: 'share/link'; requestId: number; url: string }
+  // Ride recording. Separate from `geolocation/watch`, which the location
+  // marker also holds: only these say that a ride is being recorded.
+  | {
+      type: 'recording/start';
+      requestId: number;
+      recordingId: string;
+      startedAt: number;
+    }
+  | { type: 'recording/pause'; recordingId: string; at: number }
+  | { type: 'recording/resume'; recordingId: string; at: number }
+  | { type: 'recording/stop'; recordingId: string }
+  /** The page has saved every fix up to `throughSeq`; the host may drop them. */
+  | { type: 'recording/ack'; recordingId: string; throughSeq: number }
+  /** What recording does the host have open? */
+  | { type: 'recording/sync'; requestId: number }
+  /** Send every stored fix after `afterSeq`, then `recording/replayed`. */
+  | {
+      type: 'recording/replay';
+      requestId: number;
+      recordingId: string;
+      afterSeq: number;
+    };
 
 /** Host → page. */
 export type PageEvent =
@@ -79,8 +109,35 @@ export type PageEvent =
     }
   | { type: 'heading/reading'; headingDegrees: number }
   | { type: 'heading/permission'; requestId: number; granted: boolean }
-  /** `ok` is false when the rider dismissed the sheet or sharing failed. */
-  | { type: 'share/result'; requestId: number; ok: boolean };
+  /** `ok` is false when sharing failed. A sheet the rider dismissed is not a
+   *  failure: the platforms cannot reliably tell it from a completed share. */
+  | { type: 'share/result'; requestId: number; ok: boolean }
+  /** Answers `start` and `sync`: the host's recording, or null when none is
+   *  open (or the start was cancelled). */
+  | {
+      type: 'recording/state';
+      requestId: number;
+      recording: RecordingSnapshot | null;
+    }
+  /**
+   * Consecutive stored fixes: `fixes[i]` has sequence number `firstSeq + i`.
+   * A fix the page cannot parse decodes as null; its number is still used.
+   */
+  | {
+      type: 'recording/fixes';
+      recordingId: string;
+      firstSeq: number;
+      fixes: Array<PositionFix | null>;
+    }
+  /** A replay is complete: every stored fix through `throughSeq` was sent
+   *  before this. `isOpen` is false when the recording no longer exists. */
+  | {
+      type: 'recording/replayed';
+      requestId: number;
+      recordingId: string;
+      throughSeq: number;
+      isOpen: boolean;
+    };
 
 export type HostCommandMessage = Envelope & HostCommand;
 
@@ -110,6 +167,22 @@ function isFiniteNumber(value: unknown): value is number {
 
 function isNullableNumber(value: unknown): value is number | null {
   return value === null || isFiniteNumber(value);
+}
+
+function isSeq(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
+}
+
+/** Recording ids are page-generated UUIDs; the bound only stops a garbage
+ *  string from being echoed into storage. */
+export const MAX_RECORDING_ID_LENGTH = 64;
+
+export function isRecordingId(value: unknown): value is string {
+  return (
+    typeof value === 'string' &&
+    value.length > 0 &&
+    value.length <= MAX_RECORDING_ID_LENGTH
+  );
 }
 
 const ERROR_CODES: readonly PositionErrorCode[] = [
@@ -158,6 +231,52 @@ function parseError(value: unknown): PositionError | null {
   return {
     code: value.code as PositionErrorCode,
     message: typeof value.message === 'string' ? value.message : '',
+  };
+}
+
+const RECORDING_STATUSES: readonly RecordingStatus[] = [
+  'recording',
+  'paused',
+  'interrupted',
+];
+const RECORDING_MODES: readonly RecordingMode[] = ['background', 'foreground'];
+
+function parsePause(value: unknown): RecordingPause | null {
+  if (!isDict(value) || !isFiniteNumber(value.startedAt)) return null;
+  if (value.endedAt !== null && !isFiniteNumber(value.endedAt)) return null;
+  return { startedAt: value.startedAt, endedAt: value.endedAt };
+}
+
+function parseRecording(value: unknown): RecordingSnapshot | null {
+  if (!isDict(value)) return null;
+  const { recordingId, status, mode, startedAt, lastSeq, ackedSeq } = value;
+  if (
+    !isRecordingId(recordingId) ||
+    !RECORDING_STATUSES.includes(status as RecordingStatus) ||
+    !RECORDING_MODES.includes(mode as RecordingMode) ||
+    !isFiniteNumber(startedAt) ||
+    !isSeq(lastSeq) ||
+    !isSeq(ackedSeq) ||
+    typeof value.isTruncated !== 'boolean' ||
+    !Array.isArray(value.pauses)
+  ) {
+    return null;
+  }
+  const pauses: RecordingPause[] = [];
+  for (const raw of value.pauses) {
+    const pause = parsePause(raw);
+    if (!pause) return null;
+    pauses.push(pause);
+  }
+  return {
+    recordingId,
+    status: status as RecordingStatus,
+    mode: mode as RecordingMode,
+    startedAt,
+    lastSeq,
+    ackedSeq,
+    pauses,
+    isTruncated: value.isTruncated,
   };
 }
 
@@ -221,6 +340,51 @@ function parseEvent(message: Dict): PageEvent | null {
         requestId: message.requestId,
         ok: message.ok,
       };
+    case 'recording/state': {
+      const { requestId } = message;
+      if (!isFiniteNumber(requestId)) return null;
+      if (message.recording === null) {
+        return { type: 'recording/state', requestId, recording: null };
+      }
+      const recording = parseRecording(message.recording);
+      if (!recording) return null;
+      return { type: 'recording/state', requestId, recording };
+    }
+    case 'recording/fixes': {
+      const { recordingId, firstSeq } = message;
+      if (
+        !isRecordingId(recordingId) ||
+        !isSeq(firstSeq) ||
+        firstSeq < 1 ||
+        !Array.isArray(message.fixes)
+      ) {
+        return null;
+      }
+      return {
+        type: 'recording/fixes',
+        recordingId,
+        firstSeq,
+        fixes: message.fixes.map(parseFix),
+      };
+    }
+    case 'recording/replayed': {
+      const { requestId, recordingId, throughSeq, isOpen } = message;
+      if (
+        !isFiniteNumber(requestId) ||
+        !isRecordingId(recordingId) ||
+        !isSeq(throughSeq) ||
+        typeof isOpen !== 'boolean'
+      ) {
+        return null;
+      }
+      return {
+        type: 'recording/replayed',
+        requestId,
+        recordingId,
+        throughSeq,
+        isOpen,
+      };
+    }
     default:
       return null;
   }
@@ -257,6 +421,8 @@ export function isCompatibleHost(info: unknown): info is NativeHostInfo {
     typeof capabilities.keepAwake === 'boolean' &&
     typeof capabilities.heading === 'boolean' &&
     (capabilities.share === undefined ||
-      typeof capabilities.share === 'boolean')
+      typeof capabilities.share === 'boolean') &&
+    (capabilities.backgroundRecording === undefined ||
+      typeof capabilities.backgroundRecording === 'boolean')
   );
 }

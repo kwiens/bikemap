@@ -2,8 +2,18 @@
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { renderHook, act } from '@testing-library/react';
+import type { ReactNode } from 'react';
 import { useRideRecording } from './useRideRecording';
 import { MAP_EVENTS } from '@/events';
+import { PlatformProvider } from '@/platform/context';
+import type {
+  PositionFix,
+  RecordedFixBatch,
+  RecordingMode,
+  RecordingService,
+  RecordingSnapshot,
+} from '@/platform/types';
+import { createWebPlatform } from '@/platform/web';
 
 // Mock ride-storage
 vi.mock('@/utils/ride-storage', () => ({
@@ -759,4 +769,477 @@ describe('useRideRecording', () => {
 
     expect(result.current.hasRecovery).toBe(true);
   });
+
+  it('warns about a background gap in the browser', async () => {
+    const onNotify = vi.fn();
+    const { result } = renderHook(() => useRideRecording(onNotify));
+    act(() => {
+      result.current.startRecording();
+    });
+    act(() => {
+      simulatePosition(-85.3, 35.0);
+    });
+    vi.advanceTimersByTime(60_000);
+    showPage();
+    expect(onNotify).toHaveBeenCalledWith(
+      'GPS paused while app was in background — gap in track',
+    );
+  });
+
+  describe('background recording in the native shell', () => {
+    const RECORDING_ID = 'test-uuid';
+
+    function hostFix(timestamp: number, lng = -85.3): PositionFix {
+      return {
+        lng,
+        lat: 35.0,
+        accuracy: 5,
+        altitude: 200,
+        altitudeAccuracy: 5,
+        speed: 3,
+        heading: 0,
+        timestamp,
+      };
+    }
+
+    /** A host recording service the test drives by hand. */
+    function fakeRecording(
+      options: {
+        mode?: RecordingMode | Promise<RecordingMode>;
+        open?: RecordingSnapshot | null;
+      } = {},
+    ) {
+      const fixHandlers = new Set<(batch: RecordedFixBatch) => void>();
+      let queuedReplay: RecordedFixBatch[] = [];
+      const emit = (
+        batch: Omit<RecordedFixBatch, 'recordingId'> & {
+          recordingId?: string;
+        },
+      ) => {
+        const full = { recordingId: RECORDING_ID, ...batch };
+        for (const handler of [...fixHandlers]) handler(full);
+      };
+      const service = {
+        isBackgroundCapable: () => true,
+        start: vi.fn(async () => options.mode ?? 'background'),
+        pause: vi.fn(),
+        resume: vi.fn(),
+        stop: vi.fn(),
+        acknowledge: vi.fn(),
+        sync: vi.fn(async () => options.open ?? null),
+        replay: vi.fn(async (_recordingId: string, afterSeq: number) => {
+          const batches = queuedReplay;
+          queuedReplay = [];
+          let through = afterSeq;
+          for (const batch of batches) {
+            for (const handler of [...fixHandlers]) handler(batch);
+            through = batch.firstSeq + batch.fixes.length - 1;
+          }
+          return through;
+        }),
+        onFixes: (handler: (batch: RecordedFixBatch) => void) => {
+          fixHandlers.add(handler);
+          return () => {
+            fixHandlers.delete(handler);
+          };
+        },
+      } satisfies RecordingService;
+      return {
+        service,
+        emit,
+        queueReplay(...batches: RecordedFixBatch[]) {
+          queuedReplay = batches;
+        },
+      };
+    }
+
+    function renderWith(
+      recording: RecordingService,
+      onNotify?: (message: string) => void,
+    ) {
+      const services = { ...createWebPlatform(), recording };
+      const wrapper = ({ children }: { children: ReactNode }) =>
+        // A plain function: the provider only renders its context.
+        PlatformProvider({ services, children });
+      return renderHook(() => useRideRecording(onNotify), { wrapper });
+    }
+
+    async function settle() {
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(0);
+      });
+    }
+
+    async function startInBackground(rec: ReturnType<typeof fakeRecording>) {
+      const hook = renderWith(rec.service);
+      await settle();
+      act(() => {
+        hook.result.current.startRecording();
+      });
+      await settle();
+      return hook;
+    }
+
+    beforeEach(async () => {
+      const storage = await import('@/utils/ride-storage');
+      vi.mocked(storage.saveInProgress).mockClear();
+      vi.mocked(storage.saveRide).mockClear();
+      vi.mocked(storage.loadInProgress).mockResolvedValue(null);
+    });
+
+    it('asks the host to record and takes the ride from its fixes, not the watch', async () => {
+      const rec = fakeRecording();
+      const { result } = await startInBackground(rec);
+      expect(rec.service.start).toHaveBeenCalledWith(
+        RECORDING_ID,
+        expect.any(Number),
+      );
+
+      const t = Date.now();
+      act(() => {
+        simulatePosition(-85.31, 35.0); // the marker's watch: not the ride
+        rec.emit({
+          firstSeq: 1,
+          fixes: [hostFix(t + 1000), hostFix(t + 2000), hostFix(t + 3000)],
+        });
+      });
+      expect(result.current.liveDistance).toBe(200);
+    });
+
+    it('counts a redelivered or overlapping batch once', async () => {
+      const rec = fakeRecording();
+      const { result } = await startInBackground(rec);
+      const t = Date.now();
+      act(() => {
+        rec.emit({
+          firstSeq: 1,
+          fixes: [hostFix(t + 1000), hostFix(t + 2000)],
+        });
+        rec.emit({
+          firstSeq: 1,
+          fixes: [hostFix(t + 1000), hostFix(t + 2000)],
+        });
+        rec.emit({
+          firstSeq: 2,
+          fixes: [hostFix(t + 2000), hostFix(t + 3000)],
+        });
+      });
+      expect(result.current.liveDistance).toBe(200);
+    });
+
+    it('drops the host copy of a reading the watch already gave', async () => {
+      let switchToHost!: (mode: RecordingMode) => void;
+      const rec = fakeRecording({
+        mode: new Promise<RecordingMode>((resolve) => {
+          switchToHost = resolve;
+        }),
+      });
+      const { result } = renderWith(rec.service);
+      await settle();
+      act(() => {
+        result.current.startRecording();
+      });
+      // While the host asks for permission, the watch records.
+      const t = Date.now();
+      act(() => {
+        simulatePosition(-85.3, 35.0);
+      });
+      switchToHost('background');
+      await settle();
+      act(() => {
+        rec.emit({ firstSeq: 1, fixes: [hostFix(t), hostFix(t + 1000)] });
+      });
+      expect(result.current.liveDistance).toBe(100);
+    });
+
+    it('fetches skipped fixes again, in order, when a batch arrives out of sequence', async () => {
+      const rec = fakeRecording();
+      const { result } = await startInBackground(rec);
+      const t = Date.now();
+      act(() => {
+        rec.emit({ firstSeq: 1, fixes: [hostFix(t + 1000)] });
+      });
+      rec.queueReplay({
+        recordingId: RECORDING_ID,
+        firstSeq: 2,
+        fixes: [hostFix(t + 2000), hostFix(t + 3000)],
+      });
+      act(() => {
+        rec.emit({ firstSeq: 3, fixes: [hostFix(t + 3000)] });
+      });
+      await settle();
+      expect(rec.service.replay).toHaveBeenCalledWith(RECORDING_ID, 1);
+      expect(result.current.liveDistance).toBe(200);
+    });
+
+    it('acknowledges fixes only after the checkpoint that holds them is saved', async () => {
+      const { saveInProgress } = await import('@/utils/ride-storage');
+      const rec = fakeRecording();
+      await startInBackground(rec);
+      const t = Date.now();
+      act(() => {
+        rec.emit({
+          firstSeq: 1,
+          fixes: [hostFix(t + 1000), hostFix(t + 2000)],
+        });
+      });
+      expect(rec.service.acknowledge).not.toHaveBeenCalled();
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(10_000);
+      });
+      expect(saveInProgress).toHaveBeenCalledWith(
+        expect.objectContaining({
+          recordingId: RECORDING_ID,
+          lastAppliedSeq: 2,
+        }),
+      );
+      expect(rec.service.acknowledge).toHaveBeenCalledWith(RECORDING_ID, 2);
+    });
+
+    it('does not warn about a background gap while the host records', async () => {
+      const onNotify = vi.fn();
+      const rec = fakeRecording();
+      const { result } = renderWith(rec.service, onNotify);
+      await settle();
+      act(() => {
+        result.current.startRecording();
+      });
+      await settle();
+      act(() => {
+        rec.emit({ firstSeq: 1, fixes: [hostFix(Date.now())] });
+      });
+      vi.advanceTimersByTime(60_000);
+      showPage();
+      expect(onNotify).not.toHaveBeenCalledWith(
+        'GPS paused while app was in background — gap in track',
+      );
+    });
+
+    it('records from the watch when the host can only record in the foreground', async () => {
+      const rec = fakeRecording({ mode: 'foreground' });
+      const { result } = await startInBackground(rec);
+      act(() => {
+        simulatePosition(-85.3, 35.0);
+      });
+      vi.advanceTimersByTime(1000);
+      act(() => {
+        simulatePosition(-85.31, 35.0);
+      });
+      expect(result.current.liveDistance).toBe(100);
+    });
+
+    it('on load, turns a ride the app was killed during into crash recovery', async () => {
+      const storage = await import('@/utils/ride-storage');
+      const t = Date.now();
+      vi.mocked(storage.loadInProgress).mockResolvedValue({
+        startTime: t - 60_000,
+        points: [hostFix(t - 50_000), hostFix(t - 49_000)],
+        recordingId: 'killed-ride',
+        lastAppliedSeq: 2,
+      });
+      const rec = fakeRecording({
+        open: {
+          recordingId: 'killed-ride',
+          status: 'interrupted',
+          mode: 'background',
+          startedAt: t - 60_000,
+          lastSeq: 4,
+          ackedSeq: 2,
+          pauses: [],
+          isTruncated: false,
+        },
+      });
+      // Stored by the host after the page's last checkpoint.
+      rec.queueReplay({
+        recordingId: 'killed-ride',
+        firstSeq: 3,
+        fixes: [hostFix(t - 48_000), hostFix(t - 47_000)],
+      });
+      const updates: Event[] = [];
+      const onUpdate = (event: Event) => updates.push(event);
+      window.addEventListener(MAP_EVENTS.RIDE_RECORDING_UPDATE, onUpdate);
+      try {
+        const { result } = renderWith(rec.service);
+        await settle();
+
+        expect(rec.service.replay).toHaveBeenCalledWith('killed-ride', 2);
+        expect(result.current.isRecording).toBe(false);
+        expect(result.current.hasRecovery).toBe(true);
+        expect(updates).toEqual([]); // nothing drawn: no ride is on screen
+        expect(storage.saveInProgress).toHaveBeenCalledWith(
+          expect.objectContaining({
+            recordingId: 'killed-ride',
+            lastAppliedSeq: 4,
+            points: expect.arrayContaining([
+              expect.objectContaining({ timestamp: t - 47_000 }),
+            ]),
+          }),
+        );
+        expect(
+          vi.mocked(storage.saveInProgress).mock.calls[0][0].points,
+        ).toHaveLength(4);
+        // The host's copy goes only after the page's is saved.
+        expect(rec.service.stop).toHaveBeenCalledWith('killed-ride');
+        expect(
+          vi.mocked(storage.saveInProgress).mock.invocationCallOrder[0],
+        ).toBeLessThan(rec.service.stop.mock.invocationCallOrder[0]);
+      } finally {
+        window.removeEventListener(MAP_EVENTS.RIDE_RECORDING_UPDATE, onUpdate);
+      }
+    });
+
+    it('keeps the host copy of an interrupted ride when the page cannot save it', async () => {
+      const storage = await import('@/utils/ride-storage');
+      const t = Date.now();
+      vi.mocked(storage.saveInProgress).mockRejectedValueOnce(
+        new Error('quota'),
+      );
+      vi.spyOn(console, 'error').mockImplementation(() => {});
+      const rec = fakeRecording({
+        open: {
+          recordingId: 'killed-ride',
+          status: 'interrupted',
+          mode: 'background',
+          startedAt: t - 60_000,
+          lastSeq: 2,
+          ackedSeq: 0,
+          pauses: [],
+          isTruncated: false,
+        },
+      });
+      rec.queueReplay({
+        recordingId: 'killed-ride',
+        firstSeq: 1,
+        fixes: [hostFix(t - 50_000), hostFix(t - 49_000)],
+      });
+      renderWith(rec.service);
+      await settle();
+      expect(rec.service.stop).not.toHaveBeenCalled();
+    });
+
+    it('passes manual pause boundaries to the host', async () => {
+      const rec = fakeRecording();
+      const { result } = await startInBackground(rec);
+      act(() => {
+        result.current.pauseRecording();
+      });
+      act(() => {
+        result.current.resumeRecording();
+      });
+      expect(rec.service.pause).toHaveBeenCalledWith(
+        RECORDING_ID,
+        expect.any(Number),
+      );
+      expect(rec.service.resume).toHaveBeenCalledWith(
+        RECORDING_ID,
+        expect.any(Number),
+      );
+    });
+
+    it('collects what the host still holds before saving, then stops the host', async () => {
+      const { saveRide } = await import('@/utils/ride-storage');
+      const rec = fakeRecording();
+      const { result } = await startInBackground(rec);
+      const t = Date.now();
+      act(() => {
+        rec.emit({ firstSeq: 1, fixes: [hostFix(t + 1000)] });
+      });
+      rec.queueReplay({
+        recordingId: RECORDING_ID,
+        firstSeq: 2,
+        fixes: [hostFix(t + 2000), hostFix(t + 3000)],
+      });
+      await act(async () => {
+        await result.current.stopRecording();
+      });
+      expect(rec.service.replay).toHaveBeenCalledWith(RECORDING_ID, 1);
+      const saved = vi.mocked(saveRide).mock.calls[0][0];
+      expect(saved.points).toHaveLength(3);
+      expect(rec.service.stop).toHaveBeenCalledWith(RECORDING_ID);
+      expect(rec.service.replay.mock.invocationCallOrder[0]).toBeLessThan(
+        rec.service.stop.mock.invocationCallOrder[0],
+      );
+    });
+
+    it('stops the host when a ride is too short to save', async () => {
+      const rec = fakeRecording();
+      const { result } = await startInBackground(rec);
+      await act(async () => {
+        await result.current.stopRecording();
+      });
+      expect(rec.service.stop).toHaveBeenCalledWith(RECORDING_ID);
+    });
+
+    it('on load, adopts a ride the host kept recording and replays what the page missed', async () => {
+      const storage = await import('@/utils/ride-storage');
+      const t = Date.now();
+      vi.mocked(storage.loadInProgress).mockResolvedValue({
+        startTime: t - 60_000,
+        points: [
+          { ...hostFix(t - 50_000), speed: 3 },
+          { ...hostFix(t - 49_000), speed: 3 },
+        ],
+        pausedMs: 0,
+        recordingId: 'host-ride',
+        lastAppliedSeq: 2,
+      });
+      const rec = fakeRecording({
+        open: {
+          recordingId: 'host-ride',
+          status: 'paused',
+          mode: 'background',
+          startedAt: t - 60_000,
+          lastSeq: 4,
+          ackedSeq: 1,
+          pauses: [{ startedAt: t - 10_000, endedAt: null }],
+          isTruncated: false,
+        },
+      });
+      // Taken before the pause began; delivered only now.
+      rec.queueReplay({
+        recordingId: 'host-ride',
+        firstSeq: 3,
+        fixes: [hostFix(t - 48_000), hostFix(t - 47_000)],
+      });
+      const { result } = renderWith(rec.service);
+      await settle();
+
+      expect(rec.service.replay).toHaveBeenCalledWith('host-ride', 2);
+      expect(result.current.isRecording).toBe(true);
+      expect(result.current.isPaused).toBe(true);
+      expect(result.current.hasRecovery).toBe(false);
+
+      await act(async () => {
+        await result.current.stopRecording();
+      });
+      const saved = vi.mocked(storage.saveRide).mock.calls[0][0];
+      expect(saved.points).toHaveLength(4);
+      expect(rec.service.stop).toHaveBeenCalledWith('host-ride');
+    });
+
+    it('on load with nothing open on the host, offers recovery as before', async () => {
+      const storage = await import('@/utils/ride-storage');
+      vi.mocked(storage.loadInProgress).mockResolvedValue({
+        startTime: Date.now() - 60_000,
+        points: [hostFix(Date.now() - 50_000), hostFix(Date.now() - 49_000)],
+        recordingId: 'gone',
+        lastAppliedSeq: 2,
+      });
+      const rec = fakeRecording({ open: null });
+      const { result } = renderWith(rec.service);
+      await settle();
+      expect(rec.service.sync).toHaveBeenCalled();
+      expect(result.current.hasRecovery).toBe(true);
+      expect(result.current.isRecording).toBe(false);
+    });
+  });
 });
+
+/** The page comes back from the background. */
+function showPage() {
+  Object.defineProperty(document, 'visibilityState', {
+    value: 'visible',
+    configurable: true,
+  });
+  document.dispatchEvent(new Event('visibilitychange'));
+}

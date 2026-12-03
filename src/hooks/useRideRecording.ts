@@ -6,7 +6,13 @@ import type { RecordedRide, RidePoint, StoredRidePoint } from '../data/ride';
 import { generateRideName, splitRideSegments } from '../data/ride';
 import { MAP_EVENTS, dispatchMapEvent } from '../events';
 import { usePlatform } from '@/platform/context';
-import type { PositionError, Unsubscribe } from '@/platform/types';
+import type {
+  PositionError,
+  PositionFix,
+  RecordedFixBatch,
+  RecordingSnapshot,
+  Unsubscribe,
+} from '@/platform/types';
 import {
   computeBounds,
   computeDistance,
@@ -24,12 +30,19 @@ import {
   saveInProgress,
   clearInProgress,
   loadInProgress,
+  type InProgressRide,
 } from '../utils/ride-storage';
 
 type NotifyCallback = (message: string) => void;
 
 // If no GPS point arrives for this long, the app was likely backgrounded
 const BACKGROUND_GAP_THRESHOLD_MS = 15_000;
+const AUTO_PAUSE_SPEED = 0.5; // m/s (~1.1 mph)
+const AUTO_PAUSE_COUNT = 3; // consecutive low-speed readings
+const CHECKPOINT_INTERVAL_MS = 10_000;
+// Finish waits this long for the host to hand over fixes the page has not
+// seen yet; a host that does not answer must not hold the ride hostage.
+const FINISH_REPLAY_TIMEOUT_MS = 3_000;
 
 async function tryDemCorrection(points: StoredRidePoint[]) {
   try {
@@ -61,8 +74,11 @@ export function useRideRecording(
   onNotify?: NotifyCallback,
 ): UseRideRecordingReturn {
   // Fixes come from the platform's shared watch (the location marker uses the
-  // same one), so recording never starts a second GPS watch.
-  const { positions } = usePlatform();
+  // same one), so recording never starts a second GPS watch. Inside the
+  // native shell the host may record in the background instead; then the
+  // ride's points come from its stored fixes and the watch only feeds the
+  // marker (see `isHostSourceRef`).
+  const { positions, recording } = usePlatform();
   const [isRecording, setIsRecording] = useState(false);
   const [isPaused, setIsPaused] = useState(false);
   const [hasRecovery, setHasRecovery] = useState(false);
@@ -82,6 +98,23 @@ export function useRideRecording(
   const stoppingRef = useRef(false); // synchronous re-entry guard for stopRecording
   const isRecoveringRef = useRef(false); // synchronous re-entry guard for recoverRide
   const segmentBreakRef = useRef(false); // next GPS point follows a manual pause — don't bridge it
+  // Timestamp of the newest fix considered, kept or auto-paused. Older
+  // fixes are dropped: replayed host fixes overlap what the watch already
+  // gave. (Equal ones pass: a browser may stamp two readings alike.)
+  const lastFixTimestampRef = useRef(-Infinity);
+
+  // Background recording (native shell). The id names this ride to the
+  // host; the host numbers its stored fixes, and the page tracks the last
+  // one it applied and the last one it told the host is saved.
+  const recordingIdRef = useRef<string | null>(null);
+  const isHostSourceRef = useRef(false);
+  const lastAppliedSeqRef = useRef(0);
+  const lastAckedSeqRef = useRef(0);
+  const isReplayingRef = useRef(false);
+  const replayRef = useRef<Promise<number | null> | null>(null);
+  // Set while an interrupted recording's fixes are gathered into crash
+  // recovery: no ride is on screen, so nothing is drawn.
+  const isCollectingRef = useRef(false);
 
   const saveIntervalRef = useRef<ReturnType<typeof setInterval> | undefined>(
     undefined,
@@ -99,9 +132,10 @@ export function useRideRecording(
       if (document.visibilityState !== 'visible' || !isRecording) return;
       if (pausedRef.current) return;
 
-      // Check for background gap
+      // While the host records in the background there is no gap: its
+      // stored fixes are on their way.
       const lastPoint = pointsRef.current[pointsRef.current.length - 1];
-      if (lastPoint) {
+      if (lastPoint && !isHostSourceRef.current) {
         const gap = Date.now() - lastPoint.timestamp;
         if (gap > BACKGROUND_GAP_THRESHOLD_MS) {
           onNotify?.('GPS paused while app was in background — gap in track');
@@ -127,6 +161,162 @@ export function useRideRecording(
     return () => window.removeEventListener('beforeunload', handler);
   }, [isRecording]);
 
+  /**
+   * Add one fix to the ride: auto-pause, segment breaks, distance and
+   * elevation. Times come from the fix, not the clock, so fixes the host
+   * replays minutes later count exactly as they would have live. Returns the
+   * point it added, or null. `isQuiet` leaves drawing it to the caller.
+   */
+  const applyFix = useCallback(
+    (fix: PositionFix, isQuiet = false): RidePoint | null => {
+      // Manual pause — skip everything
+      if (manualPauseRef.current) return null;
+      if (fix.timestamp < lastFixTimestampRef.current) return null;
+      lastFixTimestampRef.current = fix.timestamp;
+      const speed = fix.speed;
+
+      // Auto-pause logic (silent — doesn't update UI isPaused state)
+      if (pausedRef.current) {
+        // Currently auto-paused — check if moving again
+        if (speed === null || speed >= AUTO_PAUSE_SPEED) {
+          pausedTimeRef.current += Math.max(
+            0,
+            fix.timestamp - pauseStartRef.current,
+          );
+          pausedRef.current = false;
+          lowSpeedCountRef.current = 0;
+          segmentBreakRef.current = true;
+        } else {
+          return null;
+        }
+      }
+
+      // Not paused — check if we should auto-pause
+      if (speed !== null && speed < AUTO_PAUSE_SPEED) {
+        lowSpeedCountRef.current++;
+        if (lowSpeedCountRef.current >= AUTO_PAUSE_COUNT) {
+          pausedRef.current = true;
+          pauseStartRef.current = fix.timestamp;
+          return null;
+        }
+      } else {
+        lowSpeedCountRef.current = 0;
+      }
+
+      const prev = pointsRef.current[pointsRef.current.length - 1];
+      const startsNewSegment = Boolean(
+        prev &&
+          (segmentBreakRef.current ||
+            fix.timestamp - prev.timestamp > BACKGROUND_GAP_THRESHOLD_MS),
+      );
+      segmentBreakRef.current = false;
+
+      const point: RidePoint = {
+        lng: fix.lng,
+        lat: fix.lat,
+        altitude: fix.altitude,
+        accuracy: fix.accuracy,
+        speed: fix.speed,
+        timestamp: fix.timestamp,
+        ...(startsNewSegment && { segmentStart: true }),
+      };
+      pointsRef.current.push(point);
+
+      // GPS is confirmed working — safe to clear progress on future cleanup
+      preserveProgressRef.current = false;
+
+      if (!isQuiet) {
+        dispatchMapEvent(MAP_EVENTS.RIDE_RECORDING_UPDATE, {
+          point: [point.lng, point.lat] as [number, number],
+          segmentStart: startsNewSegment,
+        });
+      }
+
+      // The first segment after a pause may cross unrecorded ground.
+      const distanceMeters =
+        prev && !startsNewSegment
+          ? haversineDistance(prev.lat, prev.lng, point.lat, point.lng)
+          : 0;
+      if (
+        prev &&
+        point.accuracy < MAX_ACCURACY_M &&
+        prev.accuracy < MAX_ACCURACY_M
+      ) {
+        distanceRef.current += distanceMeters;
+        setLiveDistance(distanceRef.current);
+      }
+
+      const altitude =
+        fix.altitudeAccuracy === null ||
+        fix.altitudeAccuracy <= ELEVATION_MAX_ALT_ACCURACY
+          ? point.altitude
+          : null;
+      setLiveElevationGain(
+        elevationRef.current.add(altitude, distanceMeters, startsNewSegment),
+      );
+      return point;
+    },
+    [],
+  );
+
+  /** Redraw the whole live track at once, after a batch. */
+  const drawTrack = useCallback(() => {
+    const segments = splitRideSegments(pointsRef.current).map((segment) =>
+      segment.map((pt) => [pt.lng, pt.lat] as [number, number]),
+    );
+    dispatchMapEvent(MAP_EVENTS.RIDE_RECORDING_UPDATE, { segments });
+  }, []);
+
+  /** Ask the host for every stored fix after the last one applied. One at
+   *  a time: a caller arriving mid-replay (Finish) waits for that one. */
+  const replayFromHost = useCallback((): Promise<number | null> => {
+    const recordingId = recordingIdRef.current;
+    if (!recordingId) return Promise.resolve(null);
+    if (replayRef.current) return replayRef.current;
+    isReplayingRef.current = true;
+    const replay = recording
+      .replay(recordingId, lastAppliedSeqRef.current)
+      .catch(() => null)
+      .finally(() => {
+        isReplayingRef.current = false;
+        replayRef.current = null;
+      });
+    replayRef.current = replay;
+    return replay;
+  }, [recording]);
+
+  // Stored fixes from the host: live while the app is in the foreground,
+  // and the backlog when it returns or when the page asks for a replay.
+  useEffect(() => {
+    return recording.onFixes((batch: RecordedFixBatch) => {
+      if (batch.recordingId !== recordingIdRef.current) return;
+      if (stoppingRef.current && !isReplayingRef.current) return;
+      // A batch that skips numbers means one was lost on the way (a
+      // delivery into a suspended page); fetch them all again in order. A
+      // replay itself may start past what was asked for: the host only
+      // keeps what the page has not acknowledged.
+      if (
+        batch.firstSeq > lastAppliedSeqRef.current + 1 &&
+        !isReplayingRef.current
+      ) {
+        void replayFromHost();
+        return;
+      }
+      let added = 0;
+      const isQuiet = batch.fixes.length > 1 || isCollectingRef.current;
+      batch.fixes.forEach((fix, index) => {
+        const seq = batch.firstSeq + index;
+        if (seq <= lastAppliedSeqRef.current) return;
+        lastAppliedSeqRef.current = seq;
+        // The host never stores two fixes with one timestamp, so an equal
+        // one is the watch's copy of the same reading.
+        if (!fix || fix.timestamp <= lastFixTimestampRef.current) return;
+        if (applyFix(fix, isQuiet)) added += 1;
+      });
+      if (isQuiet && added > 0 && !isCollectingRef.current) drawTrack();
+    });
+  }, [recording, applyFix, drawTrack, replayFromHost]);
+
   const releaseGpsWatchAndTimers = useCallback(() => {
     gpsSessionRef.current += 1;
     stopPositionsRef.current?.();
@@ -141,6 +331,28 @@ export function useRideRecording(
     }
   }, []);
 
+  /** Save the ride so far, then tell the host it may drop what is saved. */
+  const checkpoint = useCallback((): Promise<void> => {
+    const recordingId = recordingIdRef.current;
+    const throughSeq = lastAppliedSeqRef.current;
+    const data: InProgressRide = {
+      startTime: startTimeRef.current,
+      points: pointsRef.current,
+      pausedMs: pausedTimeRef.current,
+      ...(recordingId && { recordingId, lastAppliedSeq: throughSeq }),
+    };
+    return saveInProgress(data).then(() => {
+      if (
+        recordingId &&
+        recordingIdRef.current === recordingId &&
+        throughSeq > lastAckedSeqRef.current
+      ) {
+        lastAckedSeqRef.current = throughSeq;
+        recording.acknowledge(recordingId, throughSeq);
+      }
+    });
+  }, [recording]);
+
   // The single exit from a recording session. Every path out — Finish, a too
   // short ride, a failed save, a fatal GPS error — ends here, and this is the
   // only place RIDE_RECORDING_STOP is dispatched: the map relies on that event
@@ -150,6 +362,12 @@ export function useRideRecording(
   const cleanup = useCallback(
     (stopDetail: { rideId?: string } = {}) => {
       releaseGpsWatchAndTimers();
+      // Every path here has the ride's points on the page's side (saved, or
+      // in the in-progress record), so the host's copy can go.
+      const recordingId = recordingIdRef.current;
+      recordingIdRef.current = null;
+      isHostSourceRef.current = false;
+      if (recordingId) recording.stop(recordingId);
       if (preserveProgressRef.current) {
         preserveProgressRef.current = false;
         setHasRecovery(true); // re-show recovery banner so user can retry or save
@@ -165,7 +383,7 @@ export function useRideRecording(
       segmentBreakRef.current = false;
       dispatchMapEvent(MAP_EVENTS.RIDE_RECORDING_STOP, stopDetail);
     },
-    [releaseGpsWatchAndTimers],
+    [recording, releaseGpsWatchAndTimers],
   );
 
   // Shared: start GPS watch, elapsed timer, and periodic save
@@ -180,87 +398,10 @@ export function useRideRecording(
       (fix) => {
         if (session !== gpsSessionRef.current) return;
         isSignalLost = false;
-        const speed = fix.speed;
-        const AUTO_PAUSE_SPEED = 0.5; // m/s (~1.1 mph)
-        const AUTO_PAUSE_COUNT = 3; // consecutive low-speed readings
-
-        // Manual pause — skip everything
-        if (manualPauseRef.current) return;
-
-        // Auto-pause logic (silent — doesn't update UI isPaused state)
-        if (pausedRef.current) {
-          // Currently auto-paused — check if moving again
-          if (speed === null || speed >= AUTO_PAUSE_SPEED) {
-            pausedTimeRef.current += Date.now() - pauseStartRef.current;
-            pausedRef.current = false;
-            lowSpeedCountRef.current = 0;
-            segmentBreakRef.current = true;
-          } else {
-            return;
-          }
-        }
-
-        // Not paused — check if we should auto-pause
-        if (speed !== null && speed < AUTO_PAUSE_SPEED) {
-          lowSpeedCountRef.current++;
-          if (lowSpeedCountRef.current >= AUTO_PAUSE_COUNT) {
-            pausedRef.current = true;
-            pauseStartRef.current = Date.now();
-            return;
-          }
-        } else {
-          lowSpeedCountRef.current = 0;
-        }
-
-        const prev = pointsRef.current[pointsRef.current.length - 1];
-        const startsNewSegment = Boolean(
-          prev &&
-            (segmentBreakRef.current ||
-              fix.timestamp - prev.timestamp > BACKGROUND_GAP_THRESHOLD_MS),
-        );
-        segmentBreakRef.current = false;
-
-        const point: RidePoint = {
-          lng: fix.lng,
-          lat: fix.lat,
-          altitude: fix.altitude,
-          accuracy: fix.accuracy,
-          speed: fix.speed,
-          timestamp: fix.timestamp,
-          ...(startsNewSegment && { segmentStart: true }),
-        };
-        pointsRef.current.push(point);
-
-        // GPS is confirmed working — safe to clear progress on future cleanup
-        preserveProgressRef.current = false;
-
-        dispatchMapEvent(MAP_EVENTS.RIDE_RECORDING_UPDATE, {
-          point: [point.lng, point.lat] as [number, number],
-          segmentStart: startsNewSegment,
-        });
-
-        // The first segment after a pause may cross unrecorded ground.
-        const distanceMeters =
-          prev && !startsNewSegment
-            ? haversineDistance(prev.lat, prev.lng, point.lat, point.lng)
-            : 0;
-        if (
-          prev &&
-          point.accuracy < MAX_ACCURACY_M &&
-          prev.accuracy < MAX_ACCURACY_M
-        ) {
-          distanceRef.current += distanceMeters;
-          setLiveDistance(distanceRef.current);
-        }
-
-        const altitude =
-          fix.altitudeAccuracy === null ||
-          fix.altitudeAccuracy <= ELEVATION_MAX_ALT_ACCURACY
-            ? point.altitude
-            : null;
-        setLiveElevationGain(
-          elevationRef.current.add(altitude, distanceMeters, startsNewSegment),
-        );
+        // The host's stored fixes are the ride while it records in the
+        // background; this watch then only feeds the location marker.
+        if (isHostSourceRef.current) return;
+        applyFix(fix);
       },
       (error: PositionError, isFatal: boolean) => {
         if (session !== gpsSessionRef.current) return;
@@ -280,10 +421,7 @@ export function useRideRecording(
         // seconds behind, and cleanup() would otherwise clear the in-progress
         // record and lose the ride. The recovery banner offers "Save it".
         if (pointsRef.current.length >= 2) {
-          saveInProgress({
-            startTime: startTimeRef.current,
-            points: pointsRef.current,
-          }).catch(() => {});
+          checkpoint().catch(() => {});
           preserveProgressRef.current = true;
         }
         cleanup();
@@ -303,7 +441,8 @@ export function useRideRecording(
     // Start elapsed time counter
     timerRef.current = setInterval(() => {
       const paused = pausedRef.current
-        ? pausedTimeRef.current + (Date.now() - pauseStartRef.current)
+        ? pausedTimeRef.current +
+          Math.max(0, Date.now() - pauseStartRef.current)
         : pausedTimeRef.current;
       const next = Math.floor(
         (Date.now() - startTimeRef.current - paused) / 1000,
@@ -314,21 +453,16 @@ export function useRideRecording(
     // Periodically save in-progress data for crash recovery
     saveIntervalRef.current = setInterval(() => {
       if (pointsRef.current.length > 0) {
-        saveInProgress({
-          startTime: startTimeRef.current,
-          points: pointsRef.current,
-        }).catch(() => {});
+        checkpoint().catch(() => {});
       }
-    }, 10_000);
+    }, CHECKPOINT_INTERVAL_MS);
 
     dispatchMapEvent(MAP_EVENTS.RIDE_RECORDING_START);
-  }, [cleanup, onNotify, positions]);
+  }, [applyFix, checkpoint, cleanup, onNotify, positions]);
 
-  const startRecording = useCallback(() => {
-    if (isRecording || stoppingRef.current) return;
-
+  /** Reset everything a new ride (or an adopted one) starts from. */
+  const resetRideState = useCallback(() => {
     pointsRef.current = [];
-    startTimeRef.current = Date.now();
     distanceRef.current = 0;
     elevationRef.current = createLiveElevationAccumulator();
     pausedRef.current = false;
@@ -337,6 +471,19 @@ export function useRideRecording(
     pauseStartRef.current = 0;
     lowSpeedCountRef.current = 0;
     segmentBreakRef.current = false;
+    lastFixTimestampRef.current = -Infinity;
+    isHostSourceRef.current = false;
+    lastAppliedSeqRef.current = 0;
+    lastAckedSeqRef.current = 0;
+  }, []);
+
+  const startRecording = useCallback(() => {
+    if (isRecording || stoppingRef.current) return;
+
+    resetRideState();
+    startTimeRef.current = Date.now();
+    const recordingId = crypto.randomUUID();
+    recordingIdRef.current = recordingId;
 
     setElapsedTime(0);
     setLiveDistance(0);
@@ -345,29 +492,46 @@ export function useRideRecording(
     setIsPaused(false);
 
     startGpsWatchAndTimers();
-  }, [isRecording, startGpsWatchAndTimers]);
+
+    // The watch records from the first fix; the host takes over once it
+    // has its permission and its task running, and its fixes that overlap
+    // the watch's are dropped by timestamp.
+    if (recording.isBackgroundCapable()) {
+      void recording
+        .start(recordingId, startTimeRef.current)
+        .then((mode) => {
+          if (recordingIdRef.current !== recordingId) return;
+          isHostSourceRef.current = mode === 'background';
+        })
+        .catch(() => {});
+    }
+  }, [isRecording, recording, resetRideState, startGpsWatchAndTimers]);
 
   const pauseRecording = useCallback(() => {
     if (!isRecording || manualPauseRef.current) return;
     manualPauseRef.current = true;
+    const at = Date.now();
     if (!pausedRef.current) {
       pausedRef.current = true;
-      pauseStartRef.current = Date.now();
+      pauseStartRef.current = at;
     }
+    if (recordingIdRef.current) recording.pause(recordingIdRef.current, at);
     setIsPaused(true);
-  }, [isRecording]);
+  }, [isRecording, recording]);
 
   const resumeRecording = useCallback(() => {
     if (!isRecording || !pausedRef.current) return;
+    const at = Date.now();
     manualPauseRef.current = false;
-    pausedTimeRef.current += Date.now() - pauseStartRef.current;
+    pausedTimeRef.current += Math.max(0, at - pauseStartRef.current);
     pausedRef.current = false;
     lowSpeedCountRef.current = 0;
     // The user may have moved while paused (points were dropped) — don't let
     // the first post-resume segment bridge the gap into distance/elevation.
     segmentBreakRef.current = true;
+    if (recordingIdRef.current) recording.resume(recordingIdRef.current, at);
     setIsPaused(false);
-  }, [isRecording]);
+  }, [isRecording, recording]);
 
   /**
    * Build a RecordedRide from GPS points.
@@ -442,11 +606,23 @@ export function useRideRecording(
     if (!isRecording || stoppingRef.current) return null;
     stoppingRef.current = true;
     const endTime = Date.now();
-    // Freeze the session before any asynchronous work. Queued GPS callbacks
-    // must not append points or dispatch a second stop while Finish is saving.
-    releaseGpsWatchAndTimers();
 
     try {
+      // Anything the host stored that has not reached the page yet belongs
+      // in the ride. Stopping the host deletes it, so collect it first.
+      if (recordingIdRef.current && isHostSourceRef.current) {
+        await Promise.race([
+          replayFromHost(),
+          new Promise((resolve) => {
+            setTimeout(resolve, FINISH_REPLAY_TIMEOUT_MS);
+          }),
+        ]);
+      }
+      // Freeze the session before any further asynchronous work. Queued GPS
+      // callbacks must not append points or dispatch a second stop while
+      // Finish is saving.
+      releaseGpsWatchAndTimers();
+
       if (pointsRef.current.length < 2) {
         cleanup();
         onNotify?.('Ride too short to save — keep recording longer');
@@ -456,10 +632,7 @@ export function useRideRecording(
       const points = [...pointsRef.current];
       // Finish can happen before the periodic checkpoint. Persist the final
       // snapshot so a failed save can recover even a ride under ten seconds.
-      await saveInProgress({
-        startTime: startTimeRef.current,
-        points,
-      }).catch(() => {});
+      await checkpoint().catch(() => {});
       const { corrected, deduplicated } = await tryDemCorrection(points);
       const ride = buildRide(
         points,
@@ -493,19 +666,160 @@ export function useRideRecording(
     } finally {
       stoppingRef.current = false;
     }
-  }, [isRecording, cleanup, onNotify, releaseGpsWatchAndTimers]);
+  }, [
+    isRecording,
+    checkpoint,
+    cleanup,
+    onNotify,
+    releaseGpsWatchAndTimers,
+    replayFromHost,
+  ]);
 
+  /**
+   * Pick up a ride the host is still recording: the page was reloaded or
+   * its process killed while the host carried on. The saved checkpoint
+   * supplies the points up to its last save, the host replays the rest.
+   */
+  const adoptHostRecording = useCallback(
+    async (open: RecordingSnapshot, saved: InProgressRide | null) => {
+      const isSameRide = saved?.recordingId === open.recordingId;
+      resetRideState();
+      const points = isSameRide && saved ? [...saved.points] : [];
+      pointsRef.current = points;
+      startTimeRef.current =
+        isSameRide && saved ? saved.startTime : open.startedAt;
+      pausedTimeRef.current = (isSameRide && saved?.pausedMs) || 0;
+      lastAppliedSeqRef.current = (isSameRide && saved?.lastAppliedSeq) || 0;
+      lastAckedSeqRef.current = Math.min(
+        lastAppliedSeqRef.current,
+        open.ackedSeq,
+      );
+      lastFixTimestampRef.current =
+        points.length > 0 ? points[points.length - 1].timestamp : -Infinity;
+      distanceRef.current = computeDistance(points);
+      const elev = computeElevation(points);
+      elevationRef.current = createLiveElevationAccumulator(elev);
+      recordingIdRef.current = open.recordingId;
+      isHostSourceRef.current = open.mode === 'background';
+      // Like continueRide: if GPS fails at once, keep the checkpoint.
+      preserveProgressRef.current = true;
+
+      setLiveDistance(distanceRef.current);
+      setLiveElevationGain(elev.gain);
+      setHasRecovery(false);
+      setIsRecording(true);
+      setIsPaused(false);
+      if (points.length > 0) drawTrack();
+
+      startGpsWatchAndTimers();
+      await replayFromHost();
+      if (recordingIdRef.current !== open.recordingId) return;
+      // Paused only now: the replay may carry fixes from before the pause.
+      if (open.status === 'paused') {
+        const pause = open.pauses[open.pauses.length - 1];
+        manualPauseRef.current = true;
+        pausedRef.current = true;
+        pauseStartRef.current = pause?.startedAt ?? Date.now();
+        setIsPaused(true);
+      }
+    },
+    [drawTrack, replayFromHost, resetRideState, startGpsWatchAndTimers],
+  );
+
+  // Read through a ref: the load check below runs once per mount, and the
+  // callback's identity follows `onNotify`, which callers pass inline.
+  const adoptHostRecordingRef = useRef(adoptHostRecording);
+  adoptHostRecordingRef.current = adoptHostRecording;
+
+  /**
+   * The app was killed mid-ride, and without background permission the
+   * recording ended there. Gather what the host stored into the in-progress
+   * record, then offer the usual crash recovery ("Continue" / "Save it").
+   * The host's copy is deleted only once the page's is saved.
+   */
+  const collectInterrupted = useCallback(
+    async (open: RecordingSnapshot, saved: InProgressRide | null) => {
+      const isSameRide = saved?.recordingId === open.recordingId;
+      resetRideState();
+      pointsRef.current = isSameRide && saved ? [...saved.points] : [];
+      startTimeRef.current =
+        isSameRide && saved ? saved.startTime : open.startedAt;
+      pausedTimeRef.current = (isSameRide && saved?.pausedMs) || 0;
+      lastAppliedSeqRef.current = (isSameRide && saved?.lastAppliedSeq) || 0;
+      const last = pointsRef.current[pointsRef.current.length - 1];
+      lastFixTimestampRef.current = last ? last.timestamp : -Infinity;
+      recordingIdRef.current = open.recordingId;
+      isCollectingRef.current = true;
+      let throughSeq: number | null;
+      try {
+        throughSeq = await replayFromHost();
+      } finally {
+        isCollectingRef.current = false;
+        recordingIdRef.current = null;
+      }
+      const points = pointsRef.current;
+      const data: InProgressRide = {
+        startTime: startTimeRef.current,
+        points,
+        pausedMs: pausedTimeRef.current,
+        recordingId: open.recordingId,
+        lastAppliedSeq: lastAppliedSeqRef.current,
+      };
+      resetRideState();
+      setLiveDistance(0);
+      setLiveElevationGain(0);
+      const isWorthKeeping = points.length >= 2;
+      try {
+        if (isWorthKeeping) await saveInProgress(data);
+      } catch (error) {
+        // Keep the host's copy for the next load to try again.
+        console.error('Failed to save the interrupted ride:', error);
+        return;
+      }
+      // A host that did not answer keeps its copy too.
+      if (throughSeq !== null) recording.stop(open.recordingId);
+      // Too little to keep leaves any other ride's record where it was.
+      if (isWorthKeeping || (saved && saved.points.length >= 2)) {
+        setHasRecovery(true);
+      }
+    },
+    [recording, replayFromHost, resetRideState],
+  );
+  const collectInterruptedRef = useRef(collectInterrupted);
+  collectInterruptedRef.current = collectInterrupted;
+
+  // On load: a ride the host is still recording takes precedence; one it
+  // stopped recording when the app was killed becomes crash recovery;
+  // otherwise offer to recover what the last page left.
   useEffect(() => {
-    void loadInProgress()
-      .then((data) => {
-        if (data && data.points.length >= 2) {
-          setHasRecovery(true);
-        }
-      })
-      .catch((error) => {
+    let isCancelled = false;
+    void (async () => {
+      let saved: InProgressRide | null = null;
+      try {
+        saved = await loadInProgress();
+      } catch (error) {
         console.error('Failed to load ride recovery state:', error);
-      });
-  }, []);
+      }
+      const open = recording.isBackgroundCapable()
+        ? await recording.sync().catch(() => null)
+        : null;
+      if (isCancelled) return;
+      if (open?.status === 'interrupted') {
+        await collectInterruptedRef.current(open, saved);
+        return;
+      }
+      if (open) {
+        await adoptHostRecordingRef.current(open, saved);
+        return;
+      }
+      if (saved && saved.points.length >= 2) {
+        setHasRecovery(true);
+      }
+    })();
+    return () => {
+      isCancelled = true;
+    };
+  }, [recording]);
 
   const recoverRide = useCallback(async (): Promise<RecordedRide | null> => {
     // Building the ride awaits IndexedDB and DEM tiles; a second tap on
@@ -549,16 +863,14 @@ export function useRideRecording(
     }
 
     // Pre-load saved points and restore accumulated stats
+    resetRideState();
     pointsRef.current = [...data.points];
     startTimeRef.current = data.startTime;
     const lastPoint = data.points[data.points.length - 1];
+    lastFixTimestampRef.current = lastPoint.timestamp;
 
     // Treat the gap between last saved point and now as paused time
     pausedTimeRef.current = Date.now() - lastPoint.timestamp;
-    pauseStartRef.current = 0;
-    pausedRef.current = false;
-    manualPauseRef.current = false;
-    lowSpeedCountRef.current = 0;
     segmentBreakRef.current = true;
 
     // Recompute distance from saved points
@@ -568,6 +880,11 @@ export function useRideRecording(
     // Use smoothed elevation computation (matches saved ride stats)
     const elev = computeElevation(data.points);
     elevationRef.current = createLiveElevationAccumulator(elev);
+
+    // The host's copy of the old recording, if any, is gone (or this would
+    // have been adopted on load); the continued ride is a new recording.
+    const recordingId = crypto.randomUUID();
+    recordingIdRef.current = recordingId;
 
     setLiveDistance(dist);
     setLiveElevationGain(elev.gain);
@@ -581,20 +898,34 @@ export function useRideRecording(
     preserveProgressRef.current = true;
 
     // Draw existing track on map in a single batch
-    const segments = splitRideSegments(data.points).map((segment) =>
-      segment.map((pt) => [pt.lng, pt.lat] as [number, number]),
-    );
-    dispatchMapEvent(MAP_EVENTS.RIDE_RECORDING_UPDATE, { segments });
+    drawTrack();
 
     startGpsWatchAndTimers();
-  }, [isRecording, startGpsWatchAndTimers]);
+
+    if (recording.isBackgroundCapable()) {
+      void recording
+        .start(recordingId, Date.now())
+        .then((mode) => {
+          if (recordingIdRef.current !== recordingId) return;
+          isHostSourceRef.current = mode === 'background';
+        })
+        .catch(() => {});
+    }
+  }, [
+    isRecording,
+    drawTrack,
+    recording,
+    resetRideState,
+    startGpsWatchAndTimers,
+  ]);
 
   const dismissRecovery = useCallback(() => {
     void clearInProgress();
     setHasRecovery(false);
   }, []);
 
-  // Keep the checkpoint on unmount, but invalidate queued GPS callbacks.
+  // Keep the checkpoint on unmount, but invalidate queued GPS callbacks. A
+  // host recording carries on: the next page adopts it.
   useEffect(() => {
     return releaseGpsWatchAndTimers;
   }, [releaseGpsWatchAndTimers]);

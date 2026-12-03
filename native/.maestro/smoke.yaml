@@ -1,0 +1,28 @@
+# The app opens, the site loads inside it, and the first-run screen can be
+# answered. Run by .eas/workflows/e2e.yml.
+#
+# Maestro reads the WebView through the accessibility tree, so elements are
+# found by their visible text: DOM ids and data attributes are not exposed
+# on iOS.
+appId: com.bikechatt.app
+name: Smoke
+---
+- clearState
+- launchApp
+- takeScreenshot: 01-launched
+
+# The welcome screen only appears once the page has loaded and hydrated, so
+# finding it proves the bridge-free part of the stack works end to end.
+- extendedWaitUntil:
+    visible: 'How do you want to ride\?'
+    timeout: 60000
+- assertNotVisible: 'You.re offline'
+- assertNotVisible: 'Can.t reach Bike Chatt'
+- takeScreenshot: 02-welcome
+
+- tapOn: 'Casual'
+- extendedWaitUntil:
+    notVisible: 'How do you want to ride\?'
+    timeout: 10000
+- waitForAnimationToEnd
+- takeScreenshot: 03-map

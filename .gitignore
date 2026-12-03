@@ -70,3 +70,8 @@ scripts/.*_run.log
 
 # scratch / local-only files
 tmp/
+
+# Expo app (native/): generated native projects and Expo's cache
+native/ios/
+native/android/
+native/.expo/
