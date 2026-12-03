@@ -1,10 +1,59 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type * as GeoJSON from 'geojson';
+import type mapboxgl from 'mapbox-gl';
+import type { BikeRoute } from '@/data/bike-routes';
 import {
   applyArrowDirectionOverrides,
+  attachRouteArrows,
   removeOverlappingSegments,
   spaceRouteArrows,
 } from './route-arrows';
+
+describe('attachRouteArrows', () => {
+  const route = {
+    id: 'zoo-loop',
+    color: '#F97316',
+  } as BikeRoute;
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  function attach(routes: BikeRoute[]) {
+    const append = vi.fn();
+    const on = vi.fn();
+    vi.stubGlobal('document', {
+      createElement: () => ({
+        className: '',
+        getContext: () => ({}),
+        remove: vi.fn(),
+        setAttribute: vi.fn(),
+      }),
+    });
+    const map = {
+      getCanvasContainer: () => ({ append }),
+      off: vi.fn(),
+      on,
+    } as unknown as mapboxgl.Map;
+    attachRouteArrows(map, routes, new Set(), null);
+    return { append, on };
+  }
+
+  it('draws arrows for a directional route', () => {
+    const { append, on } = attach([{ ...route, isDirectional: true }]);
+    expect(append).toHaveBeenCalledOnce();
+    expect(on).toHaveBeenCalledWith('render', expect.any(Function));
+  });
+
+  it.each([undefined, false])(
+    'skips arrows when isDirectional is %s',
+    (isDirectional) => {
+      const { append, on } = attach([{ ...route, isDirectional }]);
+      expect(append).not.toHaveBeenCalled();
+      expect(on).not.toHaveBeenCalled();
+    },
+  );
+});
 
 describe('spaceRouteArrows', () => {
   const path = [

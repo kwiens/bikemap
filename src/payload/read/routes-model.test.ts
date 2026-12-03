@@ -115,6 +115,7 @@ describe('routeFeatureCollection', () => {
 
   it('keeps an explicit Studio route out of GeoJSON but in Casual mode', () => {
     const route = {
+      isDirectional: true,
       geometrySource: 'studio' as const,
       name: 'Zoo Loop',
       routeId: 'zoo-loop-v2-full-public',
@@ -123,6 +124,7 @@ describe('routeFeatureCollection', () => {
     expect(routeFeatureCollection([route]).features).toEqual([]);
     expect(publicBikeRoutes([route])).toEqual([
       expect.objectContaining({
+        isDirectional: true,
         geometrySource: 'studio',
         id: 'zoo-loop-v2-full-public',
         name: 'Zoo Loop',

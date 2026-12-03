@@ -26,9 +26,9 @@ export interface BikeRoute {
   opacity: number; // Line opacity (0-1)
   distance: number; // Route distance in miles
   featured?: boolean; // List in the home map's Casual menu
+  isDirectional?: boolean; // Show arrows when this route is selected
   reverseDirection?: boolean; // Flip arrow direction on this route
   reverseArrowBounds?: [number, number, number, number][]; // Flip arrow geometry within [swLng, swLat, neLng, neLat]
-  hideArrows?: boolean; // Don't show directional arrows on this route
   defaultBounds?: [number, number, number, number]; // [swLng, swLat, neLng, neLat] fallback
   bounds?: mapboxgl.LngLatBounds; // Runtime-calculated bounds
   kind?: RouteKind; // Editorial classification; does not change map behavior
@@ -54,6 +54,7 @@ export const bikeRoutes: BikeRoute[] = [
     opacity: 1.0,
     kind: 'ride',
     distance: 7.7,
+    isDirectional: true,
     reverseDirection: true,
     // The source geometry reverses direction around the 5th/Lookout half of
     // the downtown rectangle. Flip those two legs before applying the
@@ -75,6 +76,7 @@ export const bikeRoutes: BikeRoute[] = [
     opacity: 1.0,
     kind: 'ride',
     distance: 5.4,
+    isDirectional: true,
     defaultBounds: [-85.307614, 35.037548, -85.281097, 35.061733],
   },
   {
@@ -100,7 +102,6 @@ export const bikeRoutes: BikeRoute[] = [
     opacity: 1.0,
     kind: 'greenway',
     distance: 9.9,
-    hideArrows: true,
     defaultBounds: [-85.260157, 35.042472, -85.212365, 35.089989],
   },
   {
@@ -113,6 +114,7 @@ export const bikeRoutes: BikeRoute[] = [
     opacity: 1.0,
     kind: 'ride',
     distance: 6.5,
+    isDirectional: true,
     defaultBounds: [-85.320807, 35.060177, -85.300536, 35.089277],
   },
   {
@@ -125,6 +127,7 @@ export const bikeRoutes: BikeRoute[] = [
     opacity: 1.0,
     kind: 'ride',
     distance: 2.3,
+    isDirectional: true,
     defaultBounds: [-85.333107, 35.052837, -85.305119, 35.062845],
   },
 ];

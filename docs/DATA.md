@@ -46,7 +46,8 @@ existing Studio layers; their cards still come from Payload.
 | `distance` | `number` | Miles |
 | `kind?` | `ride \| greenway \| path \| trail` | Editorial route classification |
 | `featured?` | `boolean` | Show the route in the Casual sidebar |
-| `hideArrows?` | `boolean` | Hide arrows for a route that can be ridden in either direction |
+| `isDirectional?` | `boolean` | Draws direction arrows on the selected route. Off by default: set it only for loops ridden one way. Seeds apply it to new Route records only, and curators change it in the admin |
+| `reverseDirection?` | `boolean` | Flips the arrows on a directional route |
 | `defaultBounds?` | `[swLng, swLat, neLng, neLat]` | Zoom-to-fit fallback when runtime bounds aren't available |
 | `bounds?` | `mapboxgl.LngLatBounds` | Computed at runtime — do not hand-author |
 

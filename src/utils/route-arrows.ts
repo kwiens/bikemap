@@ -15,7 +15,7 @@ export function attachRouteArrows(
 ): RouteArrowOverlay {
   const routesById = new Map(
     routes
-      .filter((route) => !route.hideArrows)
+      .filter((route) => route.isDirectional)
       .map((route) => [route.id, route]),
   );
   const canvas = document.createElement('canvas');

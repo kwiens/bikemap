@@ -15,9 +15,9 @@ describe('map.config', () => {
     it('should have valid mapbox configuration', () => {
       // accessToken is sourced from NEXT_PUBLIC_MAPBOX_TOKEN at runtime, so it
       // is an empty string when the env var is unset (e.g. in CI/tests).
-      expect(typeof mapConfig.mapbox.accessToken).toBe('string');
-      expect(mapConfig.mapbox.styleUrl).toBeDefined();
-      expect(mapConfig.mapbox.styleUrl).toMatch(/^mapbox:\/\/styles\//);
+      expect(typeof mapConfig.provider.accessToken).toBe('string');
+      expect(mapConfig.provider.styleUrl).toBeDefined();
+      expect(mapConfig.provider.styleUrl).toMatch(/^mapbox:\/\/styles\//);
     });
 
     it('takes the style URL from NEXT_PUBLIC_MAPBOX_STYLE_URL', async () => {
@@ -33,7 +33,7 @@ describe('map.config', () => {
         vi.resetModules();
         const fresh = await import('./map.config');
         for (const config of Object.values(fresh.cityConfigs)) {
-          expect(config.mapbox.styleUrl).toBe(
+          expect(config.provider.styleUrl).toBe(
             'mapbox://styles/mapbox/outdoors-v12',
           );
         }
@@ -50,7 +50,7 @@ describe('map.config', () => {
       try {
         vi.resetModules();
         const fresh = await import('./map.config');
-        expect(fresh.mapConfig.mapbox.styleUrl).toMatch(
+        expect(fresh.mapConfig.provider.styleUrl).toMatch(
           /^mapbox:\/\/styles\/swuller\//,
         );
       } finally {

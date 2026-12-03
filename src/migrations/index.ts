@@ -14,6 +14,7 @@ import * as migration_20261112_232901_seed_school_traffic_gardens from './202611
 import * as refreshChattanoogaElevation from './20261112_233931_refresh_chattanooga_elevation';
 
 import * as addRouteFeatured from './20261112_235419_add_route_featured';
+import * as migration_20261203_223858_directional_routes from './20261203_223858_directional_routes';
 
 export const migrations = [
   {
@@ -90,5 +91,10 @@ export const migrations = [
     up: addRouteFeatured.up,
     down: addRouteFeatured.down,
     name: '20261112_235419_add_route_featured',
+  },
+  {
+    up: migration_20261203_223858_directional_routes.up,
+    down: migration_20261203_223858_directional_routes.down,
+    name: '20261203_223858_directional_routes',
   },
 ];

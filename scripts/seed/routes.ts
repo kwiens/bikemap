@@ -37,7 +37,6 @@ export async function upsertImportedRoute(
     distance: route.distance,
     geom: geom as unknown as Route['geom'],
     geometrySource: 'imported' as const,
-    hideArrows: route.hideArrows ?? false,
     kind: route.kind ?? 'ride',
     name: route.name,
     opacity: route.opacity,
@@ -69,7 +68,11 @@ export async function upsertImportedRoute(
 
   await payload.create({
     collection: 'routes',
-    data: { ...data, featured: route.featured ?? true },
+    data: {
+      ...data,
+      featured: route.featured ?? true,
+      isDirectional: route.isDirectional ?? false,
+    },
   });
   return 'created';
 }
@@ -89,7 +92,6 @@ export async function upsertStudioRoute(
     distance: route.distance,
     geom: null,
     geometrySource: 'studio' as const,
-    hideArrows: route.hideArrows ?? false,
     kind: route.kind ?? 'ride',
     name: route.name,
     opacity: route.opacity,
@@ -122,7 +124,11 @@ export async function upsertStudioRoute(
 
   await payload.create({
     collection: 'routes',
-    data: { ...data, featured: route.featured ?? true },
+    data: {
+      ...data,
+      featured: route.featured ?? true,
+      isDirectional: route.isDirectional ?? false,
+    },
   });
   return 'created';
 }
@@ -164,7 +170,6 @@ function isCurrent(
     'description',
     'distance',
     'geometrySource',
-    'hideArrows',
     'kind',
     'name',
     'opacity',

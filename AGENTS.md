@@ -88,6 +88,7 @@ src/
 │       └── index.ts       # Barrel export
 ├── config/
 │   ├── map.config.ts      # Per-city geo config + city resolution (hostname/env)
+│   ├── map-provider.ts    # Per-city map vendor endpoints (style, DEM, geocoder, CSP)
 │   └── site.config.ts     # Per-city branding (name, URL, theme, storage prefix)
 ├── data/
 │   ├── cities/            # THE city registry: types.ts (CityData contract),
@@ -114,7 +115,7 @@ src/
 │   └── native/            # React Native WebView bridge (page side)
 ├── utils/
 │   ├── map.ts             # Map layer plumbing, selection, bounds, geocoding
-│   ├── terrain-rgb.ts     # Shared Terrain-RGB decode + tile math
+│   ├── elevation-tiles.ts # Shared DEM decode (Terrain-RGB/Terrarium), tile URL + math
 │   ├── dem.ts             # Ride elevation correction (pre-cached z13 tiles)
 │   ├── osm-elevation.ts   # OSM trail elevation (live z14 tiles + precomputed)
 │   ├── ride-stats.ts, ride-storage.ts (IndexedDB), gpx.ts, compass.ts
@@ -131,7 +132,7 @@ src/
 - **City resolution** happens in `map.config.ts`: `resolveActiveCityId()` checks the hostname against `NEXT_PUBLIC_CITY_HOST_MAP`, falling back to `NEXT_PUBLIC_CITY_ID`, then Chattanooga. `parseCityId` derives valid ids from `cityConfigs` keys — adding a city to the registry is sufficient. Server components (`layout.tsx`, `manifest.ts`, `about/page.tsx`) resolve per-request via `getRequestHostname()`; client code binds `activeCityData` at module load (works because the map is client-only).
 - **Style ownership** (`src/data/mapbox-style.ts`): the shared Mapbox Studio style is Chattanooga's. `hiddenStyleLayerIdsFor(city)` computes which style-baked route layers a city must hide (everything it doesn't own) — a new city never imports another city's data. `loadOptimizedMapStyle` removes the orphan TPL layer and its dedicated tileset before map creation, and also removes Studio route data for cities with their own runtime route source; `hideStrayStyleLayers` is the visual fallback when that style fetch fails.
 - **Per-city static data** lives under `public/data/<city>/` (GeoJSON) and `public/data/elevation/<city>/` (per-trail elevation JSONs — city-scoped so same-named trails can't collide).
-- Adding a city: extend `CityId`, add a `MapConfig` + `SiteConfig`, create `src/data/cities/<city>/`, register it in `cityDataById`, add the hostname to `NEXT_PUBLIC_CITY_HOST_MAP`, and provide `public/data/<city>/` assets.
+- Adding a city: extend `CityId`, add a `MapConfig` + `SiteConfig`, create `src/data/cities/<city>/`, register it in `cityDataById`, add the hostname to `NEXT_PUBLIC_CITY_HOST_MAP`, and provide `public/data/<city>/` assets. `MapConfig.provider` (`src/config/map-provider.ts`) holds the city's map-vendor endpoints: style, Styles API, token, browser DEM, geocoder, and CSP hosts. Every city uses `mapboxProvider()` today. Still shared or Mapbox-only: `trailMeasurementDem` and `editorBasemaps` (global), the Studio style's Mapbox Standard import, `mapbox://` glyphs and sprite with Maki icon names, `mapbox://` source handling in `utils/map.ts`, and the Terrain-RGB tiles in `public/terrain/13`.
   For the Expo app, add the city to `native/cities.json` (name, slug, bundle id — permanent once published — and the URL production answers on), add `<city>-*` profiles to `native/eas.json`, then run `BIKEMAP_CITY=<city> eas init` in `native/` and paste the printed id into `easProjectId`. `src/config/native-app.test.ts` fails until `cities.json` covers every site city with a matching name, colour and host.
 
 ### Core Data Flow

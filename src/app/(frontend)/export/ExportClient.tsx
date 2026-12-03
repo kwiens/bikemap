@@ -13,7 +13,7 @@ import { loadRouteFeatures, type RouteFeatures } from '@/utils/route-export';
 import type { BikeRoute } from '@/data/bike-routes';
 import type { CityId } from '@/data/cities/types';
 
-mapboxgl.accessToken = mapConfig.mapbox.accessToken;
+mapboxgl.accessToken = mapConfig.provider.accessToken;
 
 const buttonStyle: React.CSSProperties = {
   padding: '0.4rem 0.75rem',
@@ -49,7 +49,7 @@ export function ExportClient({
 
     const newMap = new mapboxgl.Map({
       container: mapContainer.current,
-      style: mapConfig.mapbox.styleUrl,
+      style: mapConfig.provider.styleUrl,
       center: mapConfig.defaultView.center,
       zoom: 11,
       antialias: true,

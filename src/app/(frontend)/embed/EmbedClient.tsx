@@ -2,7 +2,6 @@
 
 import type { ReactElement } from 'react';
 import dynamic from 'next/dynamic';
-import React from 'react';
 import { type CityContent, publishCityContent } from '@/data/city-content';
 
 const EmbedMap = dynamic(() => import('@/components/embed/EmbedMap'), {
