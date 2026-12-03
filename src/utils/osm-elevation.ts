@@ -60,7 +60,8 @@ function loadTerrainTile(
   z: number,
   { accessToken, dem }: TerrainProvider,
 ): Promise<ImageData | null> {
-  const key = `${z}/${x}/${y}`;
+  // Keyed by source too, so two cities' DEMs never share a cached tile.
+  const key = `${dem.tiles}|${z}/${x}/${y}`;
   const tileSize = dem.tileSize;
   const cached = tileCache.get(key);
   if (cached) return cached;
@@ -139,21 +140,23 @@ async function sampleElevations(
   coords: [number, number][],
   provider: TerrainProvider,
 ): Promise<(number | null)[]> {
-  const { encoding, tileSize } = provider.dem;
+  const { encoding, maxzoom, tileSize } = provider.dem;
+  // A coarser DEM has no z14 tiles; sampling at its deepest zoom beats a 404.
+  const zoom = Math.min(OSM_TERRAIN_ZOOM, maxzoom);
   const needed = new Map<string, { x: number; y: number }>();
   for (const [lng, lat] of coords) {
-    const tp = lngLatToTilePixel(lng, lat, OSM_TERRAIN_ZOOM, tileSize);
+    const tp = lngLatToTilePixel(lng, lat, zoom, tileSize);
     needed.set(`${tp.x}/${tp.y}`, { x: tp.x, y: tp.y });
   }
   const tiles = new Map<string, ImageData | null>();
   await Promise.all(
     [...needed].map(async ([key, { x, y }]) => {
-      tiles.set(key, await loadTerrainTile(x, y, OSM_TERRAIN_ZOOM, provider));
+      tiles.set(key, await loadTerrainTile(x, y, zoom, provider));
     }),
   );
 
   return coords.map(([lng, lat]) => {
-    const tp = lngLatToTilePixel(lng, lat, OSM_TERRAIN_ZOOM, tileSize);
+    const tp = lngLatToTilePixel(lng, lat, zoom, tileSize);
     const img = tiles.get(`${tp.x}/${tp.y}`);
     if (!img) return null;
     const o = (tp.py * tileSize + tp.px) * 4;

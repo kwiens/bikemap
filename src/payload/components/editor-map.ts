@@ -1,11 +1,11 @@
 import { useEffect, useRef, type RefObject } from 'react';
 import mapboxgl from 'mapbox-gl';
-import type { EditorBasemap } from '@/config/map-provider';
+import { type EditorBasemap, editorBasemaps } from '@/config/map-provider';
 import { mapConfig } from '@/config/map.config';
 
 export type { EditorBasemap };
 
-const STYLES = mapConfig.provider.editorBasemaps;
+const STYLES = editorBasemaps;
 
 /** Both editors restore their own layers on style.load. */
 export function createEditorMap(

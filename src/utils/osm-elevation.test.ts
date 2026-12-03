@@ -1,5 +1,8 @@
 import { describe, it, expect, vi, beforeAll } from 'vitest';
+import type { DemSource } from '@/config/map-provider';
+import { mapboxProvider } from '@/config/map-provider';
 import {
+  buildOsmElevationProfile,
   densifyLine,
   stitchLines,
   lookupPrecomputedElevation,
@@ -117,5 +120,72 @@ describe('lookupPrecomputedElevation', () => {
   it('returns null when the id is missing', async () => {
     expect(await lookupPrecomputedElevation(null, 5, 5)).toBeNull();
     expect(await lookupPrecomputedElevation(undefined, 5, 5)).toBeNull();
+  });
+});
+
+describe('buildOsmElevationProfile tile requests', () => {
+  // ~250 m of trail near Bend, enough to densify past the 5-point minimum.
+  const line: [number, number][] = [
+    [-121.39, 44.03],
+    [-121.387, 44.03],
+  ];
+
+  async function requestedTiles(dem: DemSource): Promise<string[]> {
+    const urls: string[] = [];
+    vi.stubGlobal(
+      'Image',
+      class {
+        onerror: (() => void) | null = null;
+        set src(url: string) {
+          urls.push(url);
+          queueMicrotask(() => this.onerror?.());
+        }
+      },
+    );
+    try {
+      await buildOsmElevationProfile([line], 'Test', {
+        accessToken: 'pk.test',
+        dem,
+      });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+    return urls;
+  }
+
+  it('samples z14 Terrain-RGB for the Mapbox DEM', async () => {
+    const urls = await requestedTiles(mapboxProvider().dem);
+    expect(urls.length).toBeGreaterThan(0);
+    for (const url of urls) {
+      expect(url).toMatch(
+        /^https:\/\/api\.mapbox\.com\/v4\/mapbox\.terrain-rgb\/14\/\d+\/\d+\.pngraw\?access_token=pk\.test$/,
+      );
+    }
+  });
+
+  it("does not reuse another DEM's cached tiles at the same zoom", async () => {
+    // Runs after the Mapbox test, whose z14 tiles are now in the module cache.
+    const urls = await requestedTiles({
+      ...mapboxProvider().dem,
+      tiles: 'https://tiles.example.org/rgb/{z}/{x}/{y}.png',
+    });
+    expect(urls.length).toBeGreaterThan(0);
+    for (const url of urls) {
+      expect(url).toMatch(/^https:\/\/tiles\.example\.org\/rgb\/14\//);
+    }
+  });
+
+  it('samples a coarser DEM at its deepest zoom', async () => {
+    const coarse: DemSource = {
+      tiles: 'https://tiles.example.org/dem/{z}/{x}/{y}.png',
+      encoding: 'terrarium',
+      tileSize: 256,
+      maxzoom: 12,
+    };
+    const urls = await requestedTiles(coarse);
+    expect(urls.length).toBeGreaterThan(0);
+    for (const url of urls) {
+      expect(url).toMatch(/^https:\/\/tiles\.example\.org\/dem\/12\//);
+    }
   });
 });

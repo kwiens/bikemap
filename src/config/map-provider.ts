@@ -30,15 +30,19 @@ export interface MapProviderConfig {
   styleApiUrl: string;
   /** Public token for the endpoints below; empty when unset. */
   accessToken: string;
-  /** Terrain the OSM elevation pane samples in the browser. */
+  /**
+   * Terrain the OSM elevation pane samples in the browser. The pane's headline
+   * numbers come from `public/data/osm-elevation/`, which
+   * `scripts/osm_trail_elevation.py` builds from `trailMeasurementDem`, so a
+   * city given another DEM needs those files regenerated from it too, or its
+   * chart and headline describe different terrain.
+   */
   dem: DemSource;
   /**
    * Forward geocoder, with `{query}` and `{accessToken}` placeholders. The
    * response must be GeoJSON features carrying a `center` (Mapbox Geocoding v5).
    */
   geocoderUrl: string;
-  /** Basemap styles offered by the admin geometry editors. */
-  editorBasemaps: Record<EditorBasemap, string>;
   /** Content-Security-Policy sources the map library and these endpoints use. */
   contentSecurity: {
     imgSrc: string[];
@@ -70,6 +74,16 @@ const mapboxTerrainRgb: DemSource = {
  */
 export const trailMeasurementDem: DemSource = mapboxTerrainRgb;
 
+/**
+ * Basemap styles offered by the admin geometry editors. Global, not per city:
+ * the admin is not city-scoped, so a per-city value would follow whichever
+ * hostname the curator signed in on rather than the trail being edited.
+ */
+export const editorBasemaps: Record<EditorBasemap, string> = {
+  satellite: 'mapbox://styles/mapbox/satellite-streets-v12',
+  streets: 'mapbox://styles/mapbox/outdoors-v12',
+};
+
 // The upstream Open Bike Map style. Its `composite` source merges Mapbox's own
 // tilesets with private `swuller.*` ones, so **only a token on that account can
 // render it** — every other token gets a 404 for the whole composite, which
@@ -96,10 +110,6 @@ export function mapboxProvider(): MapProviderConfig {
     dem: mapboxTerrainRgb,
     geocoderUrl:
       'https://api.mapbox.com/geocoding/v5/mapbox.places/{query}.json?access_token={accessToken}&limit=1',
-    editorBasemaps: {
-      satellite: 'mapbox://styles/mapbox/satellite-streets-v12',
-      streets: 'mapbox://styles/mapbox/outdoors-v12',
-    },
     contentSecurity: {
       imgSrc: ['https://api.mapbox.com'],
       // events.* is Mapbox GL's telemetry; *.tiles.* serves style tilesets.
