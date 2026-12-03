@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { CITIES } from '../../native/cities';
+// Types only from native/cities.ts, data from the JSON (see
+// native-app-links.ts for why).
+import type { City, CityId } from '../../native/cities';
+import cities from '../../native/cities.json';
 import { siteConfigs } from './site.config';
+
+const CITIES: Record<CityId, City> = cities;
 
 // The Expo app (native/) keeps its own list of cities, because its build
 // config cannot import the web app's. This keeps the two from drifting:

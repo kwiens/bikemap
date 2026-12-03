@@ -5,7 +5,13 @@
 // Apple team id, the Android signing fingerprints) the site serves nothing
 // and the app claims nothing, so links keep opening the browser.
 
-import { type City, CITIES, type CityId } from '../../native/cities';
+// Types only from native/cities.ts, data straight from the JSON: loading the
+// .ts module would make the bundler read native/tsconfig.json, which extends
+// a config from the app's own packages, absent where only the site installs.
+import type { City, CityId } from '../../native/cities';
+import cities from '../../native/cities.json';
+
+const CITIES: Record<CityId, City> = cities;
 
 /**
  * The only path the app claims: shared trail and route links are the home
