@@ -2,7 +2,6 @@
 
 import type { ReactElement } from 'react';
 import dynamic from 'next/dynamic';
-import React from 'react';
 import { activeCityId } from '@/config/map.config';
 import type { MapFeature } from '@/data/map-features';
 import type { BikeRoute } from '@/data/bike-routes';
