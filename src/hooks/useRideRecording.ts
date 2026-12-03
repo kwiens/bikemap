@@ -40,9 +40,6 @@ const BACKGROUND_GAP_THRESHOLD_MS = 15_000;
 const AUTO_PAUSE_SPEED = 0.5; // m/s (~1.1 mph)
 const AUTO_PAUSE_COUNT = 3; // consecutive low-speed readings
 const CHECKPOINT_INTERVAL_MS = 10_000;
-// Finish waits this long for the host to hand over fixes the page has not
-// seen yet; a host that does not answer must not hold the ride hostage.
-const FINISH_REPLAY_TIMEOUT_MS = 3_000;
 
 async function tryDemCorrection(points: StoredRidePoint[]) {
   try {
@@ -629,13 +626,11 @@ export function useRideRecording(
     try {
       // Anything the host stored that has not reached the page yet belongs
       // in the ride. Stopping the host deletes it, so collect it first.
+      // No timeout of its own: the replay gives up only when the host stops
+      // sending (RecordingService.replay), never in the middle of a long
+      // backlog, which `stop` below would then delete.
       if (recordingIdRef.current && isHostSourceRef.current) {
-        await Promise.race([
-          replayFromHost(),
-          new Promise((resolve) => {
-            setTimeout(resolve, FINISH_REPLAY_TIMEOUT_MS);
-          }),
-        ]);
+        await replayFromHost();
       }
       // Freeze the session before any further asynchronous work. Queued GPS
       // callbacks must not append points or dispatch a second stop while
@@ -820,9 +815,10 @@ export function useRideRecording(
       } catch (error) {
         console.error('Failed to load ride recovery state:', error);
       }
-      const open = recording.isBackgroundCapable()
-        ? await recording.sync().catch(() => null)
-        : null;
+      // Not gated on isBackgroundCapable(): Android can announce the host
+      // after this runs, and `sync` itself waits for it (a browser answers
+      // null at once).
+      const open = await recording.sync().catch(() => null);
       if (isCancelled) return;
       if (open?.status === 'interrupted') {
         await collectInterruptedRef.current(open, saved);

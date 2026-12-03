@@ -264,8 +264,9 @@ function createNativeShare(transport: BridgeTransport): ShareService {
   };
 }
 
-// A replay of a long ride is a few hundred kilobytes over the bridge; the
-// timeout is for a host that never answers, not a slow one.
+// A replay of a long ride is hundreds of batches over the bridge. The
+// timeout is for a host that has gone quiet, not a slow one: every batch of
+// the replayed recording restarts it, so a long backlog is never cut off.
 const REPLAY_TIMEOUT_MS = 15_000;
 
 function createNativeRecording(transport: BridgeTransport): RecordingService {
@@ -280,29 +281,38 @@ function createNativeRecording(transport: BridgeTransport): RecordingService {
     }
   }
 
-  /** Send a request and wait for the event that answers it. */
+  /**
+   * Send a request and wait for the event that answers it. `timeoutMs`
+   * counts from the request, or from the last event `isProgress` accepts.
+   */
   function request<T>(
     send: (requestId: number) => Parameters<BridgeTransport['send']>[0],
     match: (event: PageEvent, requestId: number) => T | undefined,
     fallback: T,
     timeoutMs: number | null,
+    isProgress: (event: PageEvent) => boolean = () => false,
   ): Promise<T> {
     const requestId = nextRequestId++;
     return new Promise<T>((resolve) => {
       let timer: ReturnType<typeof setTimeout> | undefined;
+      const giveUp = () => {
+        stop();
+        resolve(fallback);
+      };
       const stop = transport.onEvent((event) => {
         const answer = match(event, requestId);
-        if (answer === undefined) return;
+        if (answer === undefined) {
+          if (timer !== undefined && timeoutMs !== null && isProgress(event)) {
+            clearTimeout(timer);
+            timer = setTimeout(giveUp, timeoutMs);
+          }
+          return;
+        }
         if (timer !== undefined) clearTimeout(timer);
         stop();
         resolve(answer);
       });
-      if (timeoutMs !== null) {
-        timer = setTimeout(() => {
-          stop();
-          resolve(fallback);
-        }, timeoutMs);
-      }
+      if (timeoutMs !== null) timer = setTimeout(giveUp, timeoutMs);
       if (!trySend(send(requestId))) {
         if (timer !== undefined) clearTimeout(timer);
         stop();
@@ -373,6 +383,8 @@ function createNativeRecording(transport: BridgeTransport): RecordingService {
             : undefined,
         null,
         REPLAY_TIMEOUT_MS,
+        (event) =>
+          event.type === 'recording/fixes' && event.recordingId === recordingId,
       );
     },
     onFixes(handler: (batch: RecordedFixBatch) => void) {

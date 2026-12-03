@@ -807,6 +807,8 @@ describe('useRideRecording', () => {
       options: {
         mode?: RecordingMode | Promise<RecordingMode>;
         open?: RecordingSnapshot | null;
+        /** What the facade says before the host has announced itself. */
+        isBackgroundCapable?: boolean;
       } = {},
     ) {
       const fixHandlers = new Set<(batch: RecordedFixBatch) => void>();
@@ -820,7 +822,7 @@ describe('useRideRecording', () => {
         for (const handler of [...fixHandlers]) handler(full);
       };
       const service = {
-        isBackgroundCapable: () => true,
+        isBackgroundCapable: () => options.isBackgroundCapable ?? true,
         start: vi.fn(async () => options.mode ?? 'background'),
         pause: vi.fn(),
         resume: vi.fn(),
@@ -1239,6 +1241,61 @@ describe('useRideRecording', () => {
       const saved = vi.mocked(storage.saveRide).mock.calls[0][0];
       expect(saved.points).toHaveLength(4);
       expect(rec.service.stop).toHaveBeenCalledWith('host-ride');
+    });
+
+    it('on load, asks the host even before it has announced itself', async () => {
+      const rec = fakeRecording({
+        isBackgroundCapable: false,
+        open: {
+          recordingId: 'late-host-ride',
+          status: 'recording',
+          mode: 'background',
+          startedAt: Date.now() - 60_000,
+          lastSeq: 0,
+          ackedSeq: 0,
+          pauses: [],
+          isTruncated: false,
+        },
+      });
+      const { result } = renderWith(rec.service);
+      await settle();
+      expect(rec.service.sync).toHaveBeenCalled();
+      expect(result.current.isRecording).toBe(true);
+    });
+
+    it('waits for the whole replay at Finish, however long it takes', async () => {
+      const { saveRide } = await import('@/utils/ride-storage');
+      const rec = fakeRecording();
+      const { result } = await startInBackground(rec);
+      const t = Date.now();
+      let finishReplay!: () => void;
+      rec.service.replay.mockImplementationOnce(
+        (_recordingId: string, afterSeq: number) =>
+          new Promise<number>((resolve) => {
+            finishReplay = () => {
+              rec.emit({
+                firstSeq: afterSeq + 1,
+                fixes: [hostFix(t + 1000), hostFix(t + 2000)],
+              });
+              resolve(afterSeq + 2);
+            };
+          }),
+      );
+      let stopping!: Promise<unknown>;
+      act(() => {
+        stopping = result.current.stopRecording();
+      });
+      // Well past any fixed timeout: Finish is still waiting.
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(30_000);
+      });
+      expect(rec.service.stop).not.toHaveBeenCalled();
+      await act(async () => {
+        finishReplay();
+        await stopping;
+      });
+      expect(vi.mocked(saveRide).mock.calls[0][0].points).toHaveLength(2);
+      expect(rec.service.stop).toHaveBeenCalledWith(RECORDING_ID);
     });
 
     it('on load with nothing open on the host, offers recovery as before', async () => {

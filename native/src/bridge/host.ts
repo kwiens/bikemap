@@ -150,10 +150,10 @@ export function createBridgeHost(options: BridgeHostOptions): BridgeHost {
   // earlier page (a slow GPS fix, an open share sheet) must not be delivered
   // to the next one, whose request ids start again from 1.
   let pageGeneration = 0;
-  let disposed = false;
+  let isDisposed = false;
 
   function send(event: PageEvent): void {
-    if (disposed) return;
+    if (isDisposed) return;
     deliver(
       JSON.stringify({
         source: MESSAGE_SOURCE,
@@ -413,24 +413,24 @@ export function createBridgeHost(options: BridgeHostOptions): BridgeHost {
 
   return {
     handleMessage(raw) {
-      if (disposed) return;
+      if (isDisposed) return;
       const command = decodeCommand(raw);
       if (command) handle(command);
     },
     pageReloaded() {
-      if (disposed) return;
+      if (isDisposed) return;
       releaseEverything();
       recording.pageReloaded();
     },
     appStateChanged(isActive) {
-      if (disposed) return;
+      if (isDisposed) return;
       recording.setAppActive(isActive);
     },
     dispose() {
-      if (disposed) return;
+      if (isDisposed) return;
       releaseEverything();
       recording.dispose();
-      disposed = true;
+      isDisposed = true;
     },
   };
 }

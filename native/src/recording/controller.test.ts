@@ -400,6 +400,35 @@ describe('streaming and replay', () => {
   });
 });
 
+describe('a new ride with an interrupted one still uncollected', () => {
+  it('keeps the interrupted ride and records the new one in the foreground', async () => {
+    const storage = memoryJournalStorage();
+    const first = createRideJournal(storage);
+    first.open('killed', STARTED_AT, 'background');
+    first.append([fix(STARTED_AT + 1000)]);
+    first.interrupt();
+    const h = harness({ journal: createRideJournal(storage) });
+    await h.controller.recover();
+    h.start('new-ride');
+    await h.controller.idle();
+    expect(h.journal.snapshot()).toMatchObject({
+      recordingId: 'killed',
+      status: 'interrupted',
+      lastSeq: 1,
+    });
+    expect(h.location.requestPermission).not.toHaveBeenCalled();
+    expect(h.location.start).not.toHaveBeenCalled();
+    expect(h.ofType('recording/state')[0].recording).toMatchObject({
+      recordingId: 'new-ride',
+      mode: 'foreground',
+    });
+    // Ending the new ride leaves the old one alone.
+    h.handle({ type: 'recording/stop', recordingId: 'new-ride' });
+    await h.controller.idle();
+    expect(h.journal.snapshot()?.recordingId).toBe('killed');
+  });
+});
+
 describe('recover', () => {
   async function openRecording() {
     const storage = memoryJournalStorage();

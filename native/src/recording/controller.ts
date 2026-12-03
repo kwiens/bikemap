@@ -91,7 +91,7 @@ export function createRecordingController(
   let pageGeneration = 0;
   let attached: Attachment | null = null;
   let isAppActive = true;
-  let disposed = false;
+  let isDisposed = false;
 
   const stopListening = journal.onAppend(() => flush());
 
@@ -105,7 +105,7 @@ export function createRecordingController(
   function afterRecovery(work: () => void): void {
     const generation = pageGeneration;
     void recovered.then(() => {
-      if (!disposed && generation === pageGeneration) work();
+      if (!isDisposed && generation === pageGeneration) work();
     });
   }
 
@@ -116,7 +116,7 @@ export function createRecordingController(
   }
 
   function emit(event: PageEvent): void {
-    if (!disposed) send(event);
+    if (!isDisposed) send(event);
   }
 
   function answerTo(generation: number, event: PageEvent): void {
@@ -158,7 +158,7 @@ export function createRecordingController(
 
   /** Stream whatever the attached page has not been sent yet. */
   function flush(): void {
-    if (disposed || !isAppActive || !attached) return;
+    if (isDisposed || !isAppActive || !attached) return;
     if (attached.generation !== pageGeneration) return;
     if (journal.snapshot()?.recordingId !== attached.recordingId) return;
     attached.streamedThroughSeq = sendFixes(
@@ -209,9 +209,22 @@ export function createRecordingController(
 
     enqueue(async () => {
       if (desired !== recordingId) return answerCancelled();
-      // Only one recording at a time. A different one still open is one
-      // the page has lost track of; the page is starting afresh.
+      // Only one recording at a time. An interrupted one is the rest of a
+      // ride the app was killed during, kept because the page could not
+      // collect it yet (its save failed, or it did not answer); discarding
+      // it would lose that ride. The new one records in the foreground and
+      // the next page load collects the old one.
       const stale = journal.snapshot();
+      if (stale?.status === 'interrupted') {
+        log('Keeping an interrupted recording to collect', stale.recordingId);
+        answerTo(generation, {
+          type: 'recording/state',
+          requestId,
+          recording: foregroundSnapshot(recordingId, startedAt),
+        });
+        return;
+      }
+      // Any other is one the page has lost track of; it is starting afresh.
       if (stale) {
         log('Discarding an earlier recording', stale.recordingId);
         journal.close();
@@ -305,7 +318,7 @@ export function createRecordingController(
 
   return {
     handle(command) {
-      if (disposed) return;
+      if (isDisposed) return;
       switch (command.type) {
         case 'recording/start':
           start(command.requestId, command.recordingId, command.startedAt);
@@ -384,8 +397,8 @@ export function createRecordingController(
     },
 
     dispose() {
-      if (disposed) return;
-      disposed = true;
+      if (isDisposed) return;
+      isDisposed = true;
       attached = null;
       stopListening();
     },

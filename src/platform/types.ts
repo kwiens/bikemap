@@ -183,8 +183,9 @@ export interface RecordingService {
   /**
    * Have the host send every stored fix after `afterSeq` through `onFixes`.
    * Resolves once they have all been delivered, with the last sequence
-   * number sent, or null when the host no longer has the recording or did
-   * not answer in time.
+   * number sent, or null when the host no longer has the recording or went
+   * quiet (no batch and no answer for a while; a slow, long replay is not
+   * cut off).
    */
   replay(recordingId: string, afterSeq: number): Promise<number | null>;
   onFixes(handler: (batch: RecordedFixBatch) => void): Unsubscribe;

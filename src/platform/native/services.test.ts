@@ -313,6 +313,37 @@ describe('native recording service', () => {
     await expect(second).resolves.toBeNull();
   });
 
+  it('gives up on a replay only when the host goes quiet, not mid-backlog', async () => {
+    vi.useFakeTimers();
+    const bridge = fakeTransport();
+    const { recording } = createNativePlatform(RECORDING, bridge.transport);
+    const replayed = recording.replay('ride-1', 0);
+    let isSettled = false;
+    void replayed.then(() => {
+      isSettled = true;
+    });
+    // Ten batches, 10 s apart: 100 s in all, never 15 s without progress.
+    for (let seq = 1; seq <= 10; seq++) {
+      await vi.advanceTimersByTimeAsync(10_000);
+      bridge.emit({
+        type: 'recording/fixes',
+        recordingId: 'ride-1',
+        firstSeq: seq,
+        fixes: [FIX],
+      });
+    }
+    // Someone else's batch is not progress for this replay.
+    expect(isSettled).toBe(false);
+    bridge.emit({
+      type: 'recording/fixes',
+      recordingId: 'other',
+      firstSeq: 1,
+      fixes: [FIX],
+    });
+    await vi.advanceTimersByTimeAsync(15_000);
+    await expect(replayed).resolves.toBeNull();
+  });
+
   it('delivers replayed batches before resolving with the last sequence number', async () => {
     const bridge = fakeTransport();
     const { recording } = createNativePlatform(RECORDING, bridge.transport);
