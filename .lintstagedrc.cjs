@@ -1,9 +1,8 @@
 // native/ is its own package with its own ESLint (Expo's config, which needs
 // ESLint 9). The root ESLint 10 would find native/eslint.config.js for those
 // files and fail loading it, so each package lints its own files.
-const path = require('node:path');
-
-const NATIVE_DIR = path.join(__dirname, 'native') + path.sep;
+// lint-staged passes absolute paths.
+const NATIVE_DIR = `${__dirname}/native/`;
 
 function quote(files) {
   return files.map((file) => JSON.stringify(file)).join(' ');
