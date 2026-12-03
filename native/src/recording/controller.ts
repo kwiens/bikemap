@@ -95,6 +95,20 @@ export function createRecordingController(
 
   const stopListening = journal.onAppend(() => flush());
 
+  // Settles once `recover()` has decided whether the open recording is still
+  // running. Until then the journal can still say "recording" about a ride
+  // the app was killed during, and a page told so would stop recording from
+  // its own watch while nothing more is stored.
+  let recovered: Promise<void> = Promise.resolve();
+
+  /** Answer the current page about the journal once recovery has settled. */
+  function afterRecovery(work: () => void): void {
+    const generation = pageGeneration;
+    void recovered.then(() => {
+      if (!disposed && generation === pageGeneration) work();
+    });
+  }
+
   function enqueue(work: () => Promise<void>): void {
     queue = queue.then(work).catch((error) => {
       log('Recording command failed', error);
@@ -309,14 +323,18 @@ export function createRecordingController(
           journal.acknowledge(command.recordingId, command.throughSeq);
           return;
         case 'recording/sync':
-          emit({
-            type: 'recording/state',
-            requestId: command.requestId,
-            recording: journal.snapshot(),
-          });
+          afterRecovery(() =>
+            emit({
+              type: 'recording/state',
+              requestId: command.requestId,
+              recording: journal.snapshot(),
+            }),
+          );
           return;
         case 'recording/replay':
-          replay(command.requestId, command.recordingId, command.afterSeq);
+          afterRecovery(() =>
+            replay(command.requestId, command.recordingId, command.afterSeq),
+          );
           return;
       }
     },
@@ -356,6 +374,8 @@ export function createRecordingController(
         if (isStarted) return;
         journal.interrupt();
       });
+      // `queue` never rejects: enqueue logs and swallows failures.
+      recovered = queue;
       return queue;
     },
 

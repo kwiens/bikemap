@@ -1,7 +1,17 @@
 import { createNativePlatform } from './native/services';
-import { detectNativeHost } from './native/transport';
-import type { PlatformServices } from './types';
+import { detectNativeHost, isInsideNativeShell } from './native/transport';
+import type { PlatformServices, RecordedFixBatch } from './types';
 import { createWebPlatform } from './web';
+
+/**
+ * How long a page inside the shell waits for the host to announce itself
+ * before asking what it is recording. The WebView channel exists from the
+ * start; the host info can land a little after the first page script on
+ * Android. Bounded: an app that never announces (an incompatible protocol)
+ * gets the browser's answer once this runs out.
+ */
+const HOST_ANNOUNCE_WAIT_MS = 2000;
+const HOST_ANNOUNCE_POLL_MS = 50;
 
 /**
  * Rendering must not select device services: Android can announce the host
@@ -14,11 +24,47 @@ export function createDetectedPlatform(): PlatformServices {
   let web: PlatformServices | undefined;
   let native: PlatformServices | undefined;
 
+  // Handlers for the host's recorded fixes, held here rather than on a
+  // backend: a hook that subscribes before Android announces the host would
+  // otherwise be attached to the browser's no-op for good, and every fix the
+  // host recorded would arrive with nobody listening.
+  const fixHandlers = new Set<(batch: RecordedFixBatch) => void>();
+
+  function nativeServices(
+    host: NonNullable<ReturnType<typeof detectNativeHost>>,
+  ): PlatformServices {
+    if (!native) {
+      native = createNativePlatform(host);
+      native.recording.onFixes((batch) => {
+        for (const handler of [...fixHandlers]) handler(batch);
+      });
+    }
+    return native;
+  }
+
   function available(): PlatformServices {
     if (selected) return selected;
     const host = detectNativeHost();
-    if (host) return (native ??= createNativePlatform(host));
+    if (host) return nativeServices(host);
     return (web ??= createWebPlatform());
+  }
+
+  /** The backend to ask about recordings, once the host has had its chance
+   *  to announce itself. */
+  async function announcedBackend(): Promise<PlatformServices> {
+    if (!selected && isInsideNativeShell() && !detectNativeHost()) {
+      // Bounded by HOST_ANNOUNCE_WAIT_MS.
+      for (
+        let waitedMs = 0;
+        waitedMs < HOST_ANNOUNCE_WAIT_MS && !detectNativeHost();
+        waitedMs += HOST_ANNOUNCE_POLL_MS
+      ) {
+        await new Promise<void>((resolve) => {
+          setTimeout(resolve, HOST_ANNOUNCE_POLL_MS);
+        });
+      }
+    }
+    return available();
   }
 
   function select(): PlatformServices {
@@ -55,9 +101,8 @@ export function createDetectedPlatform(): PlatformServices {
     },
     // Asking the host what it has open is not a device action: it prompts
     // for nothing, and must run on load so a ride the host kept recording
-    // while the page was gone is picked up again. `available()` caches the
-    // native services it builds, so a later `select()` returns the same ones
-    // and the handler registered here stays attached.
+    // while the page was gone is picked up again — after waiting for a host
+    // that has not announced itself yet, or that ride would be missed.
     recording: {
       isBackgroundCapable: () => available().recording.isBackgroundCapable(),
       start: (...args) => select().recording.start(...args),
@@ -65,9 +110,14 @@ export function createDetectedPlatform(): PlatformServices {
       resume: (...args) => select().recording.resume(...args),
       stop: (...args) => select().recording.stop(...args),
       acknowledge: (...args) => select().recording.acknowledge(...args),
-      sync: () => available().recording.sync(),
+      sync: async () => (await announcedBackend()).recording.sync(),
       replay: (...args) => available().recording.replay(...args),
-      onFixes: (...args) => available().recording.onFixes(...args),
+      onFixes: (handler) => {
+        fixHandlers.add(handler);
+        return () => {
+          fixHandlers.delete(handler);
+        };
+      },
     },
   };
 }

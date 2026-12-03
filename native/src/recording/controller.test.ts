@@ -311,6 +311,7 @@ describe('streaming and replay', () => {
     await second.controller.recover();
     expect(second.location.start).not.toHaveBeenCalled();
     second.handle({ type: 'recording/sync', requestId: 1 });
+    await tick();
     expect(second.ofType('recording/state')[0].recording).toMatchObject({
       recordingId: 'ride-1',
       lastSeq: 5,
@@ -322,6 +323,7 @@ describe('streaming and replay', () => {
       recordingId: 'ride-1',
       afterSeq: 2,
     });
+    await tick();
     expect(second.receivedSeqs()).toEqual([3, 4, 5]);
     expect(second.ofType('recording/replayed')).toEqual([
       {
@@ -350,10 +352,11 @@ describe('streaming and replay', () => {
       recordingId: 'ride-1',
       afterSeq: 0,
     });
+    await tick();
     expect(h.receivedSeqs()).toEqual([3]);
   });
 
-  it('says a replayed recording is gone when it is', () => {
+  it('says a replayed recording is gone when it is', async () => {
     const h = harness();
     h.handle({
       type: 'recording/replay',
@@ -361,6 +364,7 @@ describe('streaming and replay', () => {
       recordingId: 'gone',
       afterSeq: 7,
     });
+    await tick();
     expect(h.ofType('recording/replayed')).toEqual([
       {
         type: 'recording/replayed',
@@ -424,6 +428,7 @@ describe('recover', () => {
     expect(h.journal.snapshot()?.lastSeq).toBe(2);
     // The next page collects it: sync, replay, then stop.
     h.handle({ type: 'recording/sync', requestId: 1 });
+    await tick();
     expect(h.ofType('recording/state')[0].recording?.status).toBe(
       'interrupted',
     );
@@ -433,10 +438,49 @@ describe('recover', () => {
       recordingId: 'ride-1',
       afterSeq: 0,
     });
+    await tick();
     expect(h.receivedSeqs()).toEqual([1, 2]);
     h.handle({ type: 'recording/stop', recordingId: 'ride-1' });
     await h.controller.idle();
     expect(h.journal.snapshot()).toBeNull();
+  });
+
+  it('answers a sync that arrives during recovery only once recovery has settled', async () => {
+    const isStarted = deferred<boolean>();
+    const h = harness({ journal: await openRecording() });
+    h.location.isStarted.mockImplementationOnce(() => isStarted.promise);
+    const recovering = h.controller.recover();
+    // The page asks before the host knows the task died with the app.
+    h.handle({ type: 'recording/sync', requestId: 1 });
+    h.handle({
+      type: 'recording/replay',
+      requestId: 2,
+      recordingId: 'ride-1',
+      afterSeq: 0,
+    });
+    await tick();
+    expect(h.events).toEqual([]);
+
+    isStarted.resolve(false);
+    await recovering;
+    await tick();
+    expect(h.ofType('recording/state')[0].recording?.status).toBe(
+      'interrupted',
+    );
+    expect(h.ofType('recording/replayed')).toHaveLength(1);
+  });
+
+  it('does not answer a page that went away while recovery ran', async () => {
+    const isStarted = deferred<boolean>();
+    const h = harness({ journal: await openRecording() });
+    h.location.isStarted.mockImplementationOnce(() => isStarted.promise);
+    const recovering = h.controller.recover();
+    h.handle({ type: 'recording/sync', requestId: 1 });
+    h.controller.pageReloaded();
+    isStarted.resolve(false);
+    await recovering;
+    await tick();
+    expect(h.events).toEqual([]);
   });
 
   it('keeps a recording whose task survived (the process or its service lived on)', async () => {

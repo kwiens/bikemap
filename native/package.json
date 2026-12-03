@@ -24,6 +24,8 @@
   },
   "devDependencies": {
     "@types/react": "19.3.3",
+    "eslint": "9.39.5",
+    "eslint-config-expo": "58.0.4",
     "expo-doctor": "1.21.9",
     "typescript": "6.0.3",
     "vitest": "5.1.0"
@@ -33,8 +35,10 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "doctor": "expo-doctor",
-    "check": "pnpm typecheck && pnpm test",
-    "skill": "node scripts/expo-skill.mjs"
+    "check": "pnpm lint && pnpm typecheck && pnpm test && pnpm dedupe:check",
+    "skill": "node scripts/expo-skill.mjs",
+    "lint": "eslint . --max-warnings 0",
+    "dedupe:check": "pnpm dedupe --check"
   },
   "private": true,
   "packageManager": "pnpm@11.0.6"

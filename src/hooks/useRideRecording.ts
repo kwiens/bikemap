@@ -90,6 +90,9 @@ export function useRideRecording(
   const elevationRef = useRef(createLiveElevationAccumulator());
   const pausedRef = useRef(false);
   const manualPauseRef = useRef(false); // true when user explicitly paused
+  // When the manual pause began. The host can deliver fixes captured before
+  // it after the rider has pressed Pause; those still belong to the ride.
+  const manualPauseAtRef = useRef(0);
   const pausedTimeRef = useRef(0); // accumulated paused ms
   const pauseStartRef = useRef(0);
   const lowSpeedCountRef = useRef(0); // consecutive low-speed GPS readings
@@ -162,33 +165,18 @@ export function useRideRecording(
   }, [isRecording]);
 
   /**
-   * Add one fix to the ride: auto-pause, segment breaks, distance and
-   * elevation. Times come from the fix, not the clock, so fixes the host
-   * replays minutes later count exactly as they would have live. Returns the
-   * point it added, or null. `isQuiet` leaves drawing it to the caller.
+   * Auto-pause (silent: it does not change the UI's isPaused). Advances the
+   * pause state for a fix and says whether that fix is kept.
    */
-  const applyFix = useCallback(
-    (fix: PositionFix, isQuiet = false): RidePoint | null => {
-      // Manual pause — skip everything
-      if (manualPauseRef.current) return null;
-      if (fix.timestamp < lastFixTimestampRef.current) return null;
-      lastFixTimestampRef.current = fix.timestamp;
-      const speed = fix.speed;
-
-      // Auto-pause logic (silent — doesn't update UI isPaused state)
+  const passesAutoPause = useCallback(
+    (speed: number | null, timestamp: number): boolean => {
       if (pausedRef.current) {
         // Currently auto-paused — check if moving again
-        if (speed === null || speed >= AUTO_PAUSE_SPEED) {
-          pausedTimeRef.current += Math.max(
-            0,
-            fix.timestamp - pauseStartRef.current,
-          );
-          pausedRef.current = false;
-          lowSpeedCountRef.current = 0;
-          segmentBreakRef.current = true;
-        } else {
-          return null;
-        }
+        if (speed !== null && speed < AUTO_PAUSE_SPEED) return false;
+        pausedTimeRef.current += Math.max(0, timestamp - pauseStartRef.current);
+        pausedRef.current = false;
+        lowSpeedCountRef.current = 0;
+        segmentBreakRef.current = true;
       }
 
       // Not paused — check if we should auto-pause
@@ -196,11 +184,40 @@ export function useRideRecording(
         lowSpeedCountRef.current++;
         if (lowSpeedCountRef.current >= AUTO_PAUSE_COUNT) {
           pausedRef.current = true;
-          pauseStartRef.current = fix.timestamp;
-          return null;
+          pauseStartRef.current = timestamp;
+          return false;
         }
       } else {
         lowSpeedCountRef.current = 0;
+      }
+      return true;
+    },
+    [],
+  );
+
+  /**
+   * Add one fix to the ride: auto-pause, segment breaks, distance and
+   * elevation. Times come from the fix, not the clock, so fixes the host
+   * replays minutes later count exactly as they would have live. Returns the
+   * point it added, or null. `isQuiet` leaves drawing it to the caller.
+   */
+  const applyFix = useCallback(
+    (fix: PositionFix, isQuiet = false): RidePoint | null => {
+      // Manual pause: drop what was captured during it. A fix captured
+      // before it (a delayed host batch) is still part of the ride, but the
+      // pause state below describes the present, not that fix's moment, so
+      // it is judged on its own speed and leaves the pause untouched.
+      const isBeforeManualPause =
+        manualPauseRef.current && fix.timestamp < manualPauseAtRef.current;
+      if (manualPauseRef.current && !isBeforeManualPause) return null;
+      if (fix.timestamp < lastFixTimestampRef.current) return null;
+      lastFixTimestampRef.current = fix.timestamp;
+      const speed = fix.speed;
+
+      if (isBeforeManualPause) {
+        if (speed !== null && speed < AUTO_PAUSE_SPEED) return null;
+      } else if (!passesAutoPause(speed, fix.timestamp)) {
+        return null;
       }
 
       const prev = pointsRef.current[pointsRef.current.length - 1];
@@ -256,7 +273,7 @@ export function useRideRecording(
       );
       return point;
     },
-    [],
+    [passesAutoPause],
   );
 
   /** Redraw the whole live track at once, after a batch. */
@@ -467,6 +484,7 @@ export function useRideRecording(
     elevationRef.current = createLiveElevationAccumulator();
     pausedRef.current = false;
     manualPauseRef.current = false;
+    manualPauseAtRef.current = 0;
     pausedTimeRef.current = 0;
     pauseStartRef.current = 0;
     lowSpeedCountRef.current = 0;
@@ -511,6 +529,7 @@ export function useRideRecording(
     if (!isRecording || manualPauseRef.current) return;
     manualPauseRef.current = true;
     const at = Date.now();
+    manualPauseAtRef.current = at;
     if (!pausedRef.current) {
       pausedRef.current = true;
       pauseStartRef.current = at;
@@ -718,8 +737,9 @@ export function useRideRecording(
       if (open.status === 'paused') {
         const pause = open.pauses[open.pauses.length - 1];
         manualPauseRef.current = true;
+        manualPauseAtRef.current = pause?.startedAt ?? Date.now();
         pausedRef.current = true;
-        pauseStartRef.current = pause?.startedAt ?? Date.now();
+        pauseStartRef.current = manualPauseAtRef.current;
         setIsPaused(true);
       }
     },

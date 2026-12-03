@@ -94,6 +94,9 @@ iOS needs an [Apple Developer Program](https://developer.apple.com/programs/)
 membership ($99/year; enrol on the web). Android needs nothing to build, and
 a Google Play developer account to publish.
 
+EAS uploads only `native/` and `../src/platform/` (see `../.easignore`),
+about 200 KB, not the whole repository.
+
 ### Android: a development build on a phone
 
 ```bash

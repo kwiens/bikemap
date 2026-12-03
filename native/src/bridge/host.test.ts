@@ -47,7 +47,7 @@ function deferred<T>() {
 interface Harness {
   host: BridgeHost;
   /** Every event the page received, decoded. */
-  delivered: Array<Record<string, unknown>>;
+  delivered: Record<string, unknown>[];
   /** Raw JSON as delivered, to run through the page's own decoder. */
   deliveredJson: string[];
   emitFix: (fix: PositionFix) => void;
@@ -76,7 +76,7 @@ interface Harness {
 }
 
 function harness(): Harness {
-  const delivered: Array<Record<string, unknown>> = [];
+  const delivered: Record<string, unknown>[] = [];
   const deliveredJson: string[] = [];
   let onFix: (fix: PositionFix) => void = () => {};
   let onStreamError: (error: PositionError) => void = () => {};
@@ -738,7 +738,7 @@ describe('ride recording through the host', () => {
       }),
       isStarted: vi.fn(async () => isStarted),
     };
-    const delivered: Array<Record<string, unknown>> = [];
+    const delivered: Record<string, unknown>[] = [];
     const host = createBridgeHost({
       location: { watch: vi.fn(), getCurrent: vi.fn() },
       keepAwake: { activate: vi.fn(async () => {}), deactivate: vi.fn() },

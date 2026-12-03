@@ -82,6 +82,11 @@ Android SDK). Native builds happen on EAS; see README "Building".
   protocol there, with `docs/guides/native-shell.md`, then run `pnpm check`
   here. Once a build has shipped, an incompatible change must bump
   `PROTOCOL_VERSION`: old installs keep talking to the new site.
+- **EAS uploads only what `/.easignore` allows**: `native/` and
+  `src/platform/`. If the app starts importing any other web-app path, add it
+  there too, or the build fails on EAS while every local check passes.
+  `eas build:inspect -p ios -e e2e -s archive -o /tmp/eas-archive` shows the
+  upload without starting a build.
 - **Expo modules stay in `src/adapters/`.** `src/bridge/host.ts` and anything
   with a `.test.ts` beside it is pure logic that runs under vitest in Node.
   Keep it that way; it is the only part testable without a device.

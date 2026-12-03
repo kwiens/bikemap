@@ -3,11 +3,12 @@
 // ships as Bike Chatt and Ride Bend.
 
 import Constants from 'expo-constants';
+import { CITIES, type CityId } from '../cities';
 import { isUrlOnAnyOrigin, siteOriginsFor } from './bridge/origin';
 import { siteUrlForLink } from './links';
 
 export interface SiteConfig {
-  id: 'chattanooga' | 'bend';
+  id: CityId;
   name: string;
   /** The public site the WebView loads. No trailing slash. */
   url: string;
@@ -17,12 +18,14 @@ export interface SiteConfig {
   themeColor: string;
 }
 
+/** Only for a bundle loaded without app.config's `extra` (it is always set
+ *  in a build); the first city is as good as any. */
 const FALLBACK: SiteConfig = {
   id: 'chattanooga',
-  name: 'Bike Chatt',
-  url: 'https://www.bikechatt.com',
-  scheme: 'bikechatt',
-  themeColor: '#c3f44d',
+  name: CITIES.chattanooga.name,
+  url: CITIES.chattanooga.url,
+  scheme: CITIES.chattanooga.slug,
+  themeColor: CITIES.chattanooga.themeColor,
 };
 
 export const site: SiteConfig =

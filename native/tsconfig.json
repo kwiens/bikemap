@@ -11,6 +11,8 @@
     "App.tsx",
     "index.ts",
     "app.config.ts",
+    "cities.ts",
+    "cities.json",
     "src",
     "vitest.config.mts",
     "expo-env.d.ts"

@@ -1136,6 +1136,30 @@ describe('useRideRecording', () => {
       );
     });
 
+    it('keeps host fixes captured before a pause that arrive after it', async () => {
+      const rec = fakeRecording();
+      const { result } = await startInBackground(rec);
+      const t = Date.now();
+      act(() => {
+        rec.emit({ firstSeq: 1, fixes: [hostFix(t + 1000)] });
+      });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(5000);
+      });
+      act(() => {
+        result.current.pauseRecording(); // at t + 5000
+      });
+      act(() => {
+        // A delayed batch: one fix from before the pause, one during it.
+        rec.emit({
+          firstSeq: 2,
+          fixes: [hostFix(t + 2000), hostFix(t + 6000)],
+        });
+      });
+      expect(result.current.liveDistance).toBe(100);
+      expect(result.current.isPaused).toBe(true);
+    });
+
     it('collects what the host still holds before saving, then stops the host', async () => {
       const { saveRide } = await import('@/utils/ride-storage');
       const rec = fakeRecording();

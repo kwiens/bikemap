@@ -46,6 +46,84 @@ describe('usePlatform detection', () => {
     );
   });
 
+  it('delivers host fixes to a handler registered before the host announced itself', async () => {
+    vi.resetModules();
+    const { usePlatform } = await import('./context');
+    const { result } = renderHook(() => usePlatform());
+    const handler = vi.fn();
+    const stop = result.current.recording.onFixes(handler);
+
+    hostWindow.ReactNativeWebView = { postMessage: vi.fn() };
+    hostWindow.__bikemapNative = {
+      protocolVersion: PROTOCOL_VERSION,
+      capabilities: {
+        geolocation: true,
+        keepAwake: true,
+        heading: true,
+        backgroundRecording: true,
+      },
+    };
+    expect(result.current.recording.isBackgroundCapable()).toBe(true);
+    const batch = {
+      recordingId: 'ride-1',
+      firstSeq: 1,
+      fixes: [
+        {
+          lng: -85.3,
+          lat: 35,
+          accuracy: 5,
+          altitude: null,
+          altitudeAccuracy: null,
+          speed: 3,
+          heading: null,
+          timestamp: 1000,
+        },
+      ],
+    };
+    (hostWindow.__bikemapNative?.receive as (data: string) => void)(
+      JSON.stringify({
+        source: 'bikemap',
+        v: PROTOCOL_VERSION,
+        type: 'recording/fixes',
+        ...batch,
+      }),
+    );
+    expect(handler).toHaveBeenCalledWith(batch);
+    stop();
+  });
+
+  it('waits for a host that announces itself after the page asks what it is recording', async () => {
+    vi.resetModules();
+    vi.useFakeTimers();
+    try {
+      const { usePlatform } = await import('./context');
+      const { result } = renderHook(() => usePlatform());
+      const postMessage = vi.fn();
+      hostWindow.ReactNativeWebView = { postMessage };
+      const syncing = result.current.recording.sync();
+
+      await vi.advanceTimersByTimeAsync(200);
+      expect(postMessage).not.toHaveBeenCalled();
+      hostWindow.__bikemapNative = {
+        protocolVersion: PROTOCOL_VERSION,
+        capabilities: {
+          geolocation: true,
+          keepAwake: true,
+          heading: true,
+          backgroundRecording: true,
+        },
+      };
+      await vi.advanceTimersByTimeAsync(100);
+      expect(JSON.parse(postMessage.mock.calls[0][0]).type).toBe(
+        'recording/sync',
+      );
+      await vi.advanceTimersByTimeAsync(60_000);
+      await expect(syncing).resolves.toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('keeps a running browser session on the same backend after a late announcement', async () => {
     vi.resetModules();
     const watchPosition = vi.fn(() => 42);

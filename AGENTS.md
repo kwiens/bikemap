@@ -132,6 +132,7 @@ src/
 - **Style ownership** (`src/data/mapbox-style.ts`): the shared Mapbox Studio style is Chattanooga's. `hiddenStyleLayerIdsFor(city)` computes which style-baked route layers a city must hide (everything it doesn't own) — a new city never imports another city's data. `loadOptimizedMapStyle` removes the orphan TPL layer and its dedicated tileset before map creation, and also removes Studio route data for cities with their own runtime route source; `hideStrayStyleLayers` is the visual fallback when that style fetch fails.
 - **Per-city static data** lives under `public/data/<city>/` (GeoJSON) and `public/data/elevation/<city>/` (per-trail elevation JSONs — city-scoped so same-named trails can't collide).
 - Adding a city: extend `CityId`, add a `MapConfig` + `SiteConfig`, create `src/data/cities/<city>/`, register it in `cityDataById`, add the hostname to `NEXT_PUBLIC_CITY_HOST_MAP`, and provide `public/data/<city>/` assets.
+  For the Expo app, add the city to `native/cities.json` (name, slug, bundle id — permanent once published — and the URL production answers on), add `<city>-*` profiles to `native/eas.json`, then run `BIKEMAP_CITY=<city> eas init` in `native/` and paste the printed id into `easProjectId`. `src/config/native-app.test.ts` fails until `cities.json` covers every site city with a matching name, colour and host.
 
 ### Core Data Flow
 

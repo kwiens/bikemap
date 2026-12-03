@@ -14,55 +14,18 @@
 
 import type { ConfigContext, ExpoConfig } from 'expo/config';
 import { withInfoPlist, type ConfigPlugin } from 'expo/config-plugins';
+// Types only from ./cities (erased when Expo loads this file); the data is
+// read as JSON, the one kind of import Expo's config reader resolves.
+import type { City, CityId } from './cities';
+import cityData from './cities.json';
 
-type CityId = 'chattanooga' | 'bend';
 type Variant = 'development' | 'preview' | 'production';
 
-interface City {
-  id: CityId;
-  name: string;
-  /** The Expo project slug, and the app's URL scheme. */
-  slug: string;
-  /**
-   * Production site, as it answers after redirects (the apex domains
-   * redirect to `www`). No trailing slash.
-   */
-  url: string;
-  /**
-   * The iOS bundle identifier and Android package. Permanent once an app is
-   * published under it: changing it later means a new store listing.
-   */
-  bundleId: string;
-  /** Behind the status bar and the splash, matching the site's theme. */
-  themeColor: string;
-  /**
-   * The EAS project this city builds under, from `eas init` (see README).
-   * Each city is its own project so their builds, credentials and updates
-   * never mix.
-   */
-  easProjectId?: string;
-}
+const CITIES: Record<CityId, City> = cityData;
 
-const CITIES: Record<CityId, City> = {
-  chattanooga: {
-    id: 'chattanooga',
-    name: 'Bike Chatt',
-    slug: 'bikechatt',
-    url: 'https://www.bikechatt.com',
-    bundleId: 'com.bikechatt.app',
-    themeColor: '#c3f44d',
-    // @bikemap/bikechatt
-    easProjectId: 'a475c81a-17e5-4bec-bc5b-60b110b3f857',
-  },
-  bend: {
-    id: 'bend',
-    name: 'Ride Bend',
-    slug: 'ridebend',
-    url: 'https://www.ridebend.org',
-    bundleId: 'org.ridebend.app',
-    themeColor: '#c3f44d',
-  },
-};
+interface SelectedCity extends City {
+  id: CityId;
+}
 
 /** The logo tile's colour: behind the Android adaptive icon's mark. */
 const ICON_BACKGROUND_COLOR = '#1a434e';
@@ -85,15 +48,14 @@ const withoutBackgroundFetch: ConfigPlugin = (config) =>
 
 const VARIANTS: readonly Variant[] = ['development', 'preview', 'production'];
 
-function cityFromEnv(): City {
+function cityFromEnv(): SelectedCity {
   const id = process.env.BIKEMAP_CITY ?? 'chattanooga';
-  const city = CITIES[id as CityId];
-  if (!city) {
+  if (!Object.hasOwn(CITIES, id)) {
     throw new Error(
       `BIKEMAP_CITY must be one of ${Object.keys(CITIES).join(', ')}; got "${id}"`,
     );
   }
-  return city;
+  return { id: id as CityId, ...CITIES[id as CityId] };
 }
 
 function variantFromEnv(): Variant {

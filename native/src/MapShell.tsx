@@ -259,7 +259,11 @@ export function MapShell() {
   }, []);
 
   const handleHttpError = useCallback((event: WebViewHttpErrorEvent) => {
-    // A missing image or tile is not a broken page; a failed document is.
+    // react-native-webview reports only the main document here, on both
+    // platforms (RNCWebViewClient.java checks isForMainFrame, RNCWebViewImpl.m
+    // forMainFrame), so a failing API call or tile — the trails endpoint's
+    // 503 with no database, which the page handles itself — never covers
+    // the map. The origin check keeps an off-site page's failure out too.
     if (!isSiteUrl(event.nativeEvent.url)) return;
     if (event.nativeEvent.statusCode >= 500) setFailure('error');
   }, []);
