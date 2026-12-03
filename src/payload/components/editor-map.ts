@@ -1,13 +1,11 @@
 import { useEffect, useRef, type RefObject } from 'react';
 import mapboxgl from 'mapbox-gl';
+import type { EditorBasemap } from '@/config/map-provider';
 import { mapConfig } from '@/config/map.config';
 
-const STYLES = {
-  satellite: 'mapbox://styles/mapbox/satellite-streets-v12',
-  streets: 'mapbox://styles/mapbox/outdoors-v12',
-} as const;
+export type { EditorBasemap };
 
-export type EditorBasemap = keyof typeof STYLES;
+const STYLES = mapConfig.provider.editorBasemaps;
 
 /** Both editors restore their own layers on style.load. */
 export function createEditorMap(
@@ -18,7 +16,7 @@ export function createEditorMap(
   >,
   boxZoom = true,
 ): mapboxgl.Map {
-  mapboxgl.accessToken = mapConfig.mapbox.accessToken;
+  mapboxgl.accessToken = mapConfig.provider.accessToken;
   const map = new mapboxgl.Map({
     ...view,
     boxZoom,

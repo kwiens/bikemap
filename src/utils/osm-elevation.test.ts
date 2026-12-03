@@ -1,6 +1,5 @@
 import { describe, it, expect, vi, beforeAll } from 'vitest';
 import {
-  decodeTerrainRgb,
   densifyLine,
   stitchLines,
   lookupPrecomputedElevation,
@@ -42,14 +41,6 @@ describe('stitchLines', () => {
       [1, 1],
       [1, 2],
     ]);
-  });
-});
-
-describe('decodeTerrainRgb', () => {
-  it('decodes the Terrain-RGB encoding (meters)', () => {
-    // -10000 + (R*65536 + G*256 + B) * 0.1
-    expect(decodeTerrainRgb(0, 0, 0)).toBeCloseTo(-10000);
-    expect(decodeTerrainRgb(1, 134, 160)).toBeCloseTo(0); // 100000 * 0.1 - 10000
   });
 });
 

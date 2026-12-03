@@ -1253,7 +1253,7 @@ export function GeometryMapEditor({
 
   // --- render ------------------------------------------------------------
 
-  if (!mapConfig.mapbox.accessToken) {
+  if (!mapConfig.provider.accessToken) {
     return (
       <div className="field-type">
         <p>

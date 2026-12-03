@@ -1,5 +1,5 @@
 /**
- * Server-side terrain sampling from Mapbox Terrain-RGB.
+ * Server-side terrain sampling from `trailMeasurementDem` (Mapbox Terrain-RGB).
  *
  * The browser version of this (src/utils/osm-elevation.ts) decodes tiles with
  * an `Image` and a canvas, neither of which exists in Node — so tile decoding is
@@ -10,12 +10,13 @@
  */
 import sharp from 'sharp';
 import { lengthMeters } from './assemble';
+import { trailMeasurementDem as DEM } from '@/config/map-provider';
 import {
-  decodeTerrainRgb,
+  decodeElevationMeters,
+  demTileUrl,
   lngLatToTilePixel,
-  TERRAIN_TILE_SIZE,
   OSM_TERRAIN_ZOOM,
-} from '@/utils/terrain-rgb';
+} from '@/utils/elevation-tiles';
 import { haversineDistance } from '@/utils/ride-stats';
 
 const TILE_REQUEST_TIMEOUT_MS = 10_000;
@@ -70,7 +71,7 @@ async function loadTile(
 
   const request = (async (): Promise<DecodedTile | null> => {
     const response = await fetch(
-      `https://api.mapbox.com/v4/mapbox.terrain-rgb/${OSM_TERRAIN_ZOOM}/${x}/${y}.pngraw?access_token=${encodeURIComponent(token)}`,
+      demTileUrl(DEM, { x, y, z: OSM_TERRAIN_ZOOM }, token),
       { signal: AbortSignal.timeout(TILE_REQUEST_TIMEOUT_MS) },
     );
     if (!response.ok) {
@@ -88,8 +89,8 @@ async function loadTile(
       .raw()
       .toBuffer({ resolveWithObject: true });
     if (
-      info.width !== TERRAIN_TILE_SIZE ||
-      info.height !== TERRAIN_TILE_SIZE ||
+      info.width !== DEM.tileSize ||
+      info.height !== DEM.tileSize ||
       info.channels < 3
     ) {
       throw new Error(`Invalid RGB data for terrain tile ${key}`);
@@ -216,7 +217,7 @@ export async function sampleTerrain(
 
   const needed = new Map<string, { x: number; y: number }>();
   for (const [lng, lat] of sampled) {
-    const ref = lngLatToTilePixel(lng, lat, OSM_TERRAIN_ZOOM);
+    const ref = lngLatToTilePixel(lng, lat, OSM_TERRAIN_ZOOM, DEM.tileSize);
     needed.set(`${ref.x}/${ref.y}`, { x: ref.x, y: ref.y });
   }
 
@@ -236,18 +237,19 @@ export async function sampleTerrain(
 
   let read = 0;
   const points: TerrainPoint[] = sampled.map(([lng, lat]) => {
-    const ref = lngLatToTilePixel(lng, lat, OSM_TERRAIN_ZOOM);
+    const ref = lngLatToTilePixel(lng, lat, OSM_TERRAIN_ZOOM, DEM.tileSize);
     const tile = tiles.get(`${ref.x}/${ref.y}`);
     if (!tile) {
       return { altitude: null, lat, lng };
     }
-    const offset = (ref.py * TERRAIN_TILE_SIZE + ref.px) * tile.channels;
+    const offset = (ref.py * DEM.tileSize + ref.px) * tile.channels;
     read += 1;
     return {
-      altitude: decodeTerrainRgb(
+      altitude: decodeElevationMeters(
         tile.data[offset],
         tile.data[offset + 1],
         tile.data[offset + 2],
+        DEM.encoding,
       ),
       lat,
       lng,

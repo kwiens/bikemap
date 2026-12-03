@@ -88,6 +88,7 @@ src/
 │       └── index.ts       # Barrel export
 ├── config/
 │   ├── map.config.ts      # Per-city geo config + city resolution (hostname/env)
+│   ├── map-provider.ts    # Per-city map vendor endpoints (style, DEM, geocoder, CSP)
 │   └── site.config.ts     # Per-city branding (name, URL, theme, storage prefix)
 ├── data/
 │   ├── cities/            # THE city registry: types.ts (CityData contract),
@@ -114,7 +115,7 @@ src/
 │   └── native/            # React Native WebView bridge (Expo shell)
 ├── utils/
 │   ├── map.ts             # Map layer plumbing, selection, bounds, geocoding
-│   ├── terrain-rgb.ts     # Shared Terrain-RGB decode + tile math
+│   ├── elevation-tiles.ts # Shared DEM decode (Terrain-RGB/Terrarium), tile URL + math
 │   ├── dem.ts             # Ride elevation correction (pre-cached z13 tiles)
 │   ├── osm-elevation.ts   # OSM trail elevation (live z14 tiles + precomputed)
 │   ├── ride-stats.ts, ride-storage.ts (IndexedDB), gpx.ts, compass.ts
