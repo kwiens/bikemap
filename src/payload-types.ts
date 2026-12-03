@@ -262,7 +262,7 @@ export interface Trail {
    */
   kind: number | TrailKind;
   /**
-   * The name riders see in the sidebar and the elevation pane.
+   * The name riders see in the sidebar and the elevation pane. Clear it to copy the trail name again.
    */
   displayName: string;
   /**

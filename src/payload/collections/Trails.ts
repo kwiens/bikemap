@@ -231,7 +231,7 @@ export const Trails: CollectionConfig = {
               label: 'Advanced',
               admin: {
                 description:
-                  'Fields that fill themselves in and rarely need touching. The display name and slug both follow the trail name as you type it — open this only to override one.',
+                  'On a new trail, the display name and slug follow the trail name as you type it. Once a trail is saved they keep their values, so renaming it does not change them — to rename a trail for riders, change its display name here.',
                 // Collapsed because the common case is leaving them alone. The
                 // document header shows `displayName` anyway (`useAsTitle`), so
                 // collapsing it here does not hide what the trail is called.
@@ -244,7 +244,7 @@ export const Trails: CollectionConfig = {
                   required: true,
                   admin: {
                     description:
-                      'The name riders see in the sidebar and the elevation pane.',
+                      'The name riders see in the sidebar and the elevation pane. Clear it to copy the trail name again.',
                     components: {
                       Field:
                         '@/payload/components/DerivedTextField#TrailDisplayNameField',
