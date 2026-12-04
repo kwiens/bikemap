@@ -44,21 +44,28 @@ export async function expirePublicTrailCache(
       };
     }
 
+    // Use the origin the sign-in ended up on. Apex domains redirect to www,
+    // and fetch drops Authorization when it follows a cross-origin redirect,
+    // so calls sent to the apex would arrive signed out.
+    const siteOrigin = new URL(login.url).origin;
     const authorization = { authorization: `JWT ${token}` };
     try {
-      const response = await fetch(`${origin}/api/trails/expire-public-cache`, {
-        headers: authorization,
-        method: 'POST',
-      });
+      const response = await fetch(
+        `${siteOrigin}/api/trails/expire-public-cache`,
+        { headers: authorization, method: 'POST' },
+      );
       return response.ok
-        ? { message: `Expired the public trail cache at ${origin}.`, ok: true }
+        ? {
+            message: `Expired the public trail cache at ${siteOrigin}.`,
+            ok: true,
+          }
         : {
-            message: `${origin} refused to expire the public trail cache (HTTP ${response.status}).`,
+            message: `${siteOrigin} refused to expire the public trail cache (HTTP ${response.status}).`,
             ok: false,
           };
     } finally {
       // Signing in opens a session on the account; don't leave it behind.
-      await fetch(`${origin}/api/users/logout`, {
+      await fetch(`${siteOrigin}/api/users/logout`, {
         headers: authorization,
         method: 'POST',
       }).catch(() => undefined);
@@ -84,7 +91,14 @@ export function parseSiteUrl(argv: string[]): string | null {
   return url.origin;
 }
 
-async function adminCredentials(origin: string): Promise<AdminCredentials> {
+/**
+ * Admin credentials from PAYLOAD_ADMIN_EMAIL / PAYLOAD_ADMIN_PASSWORD, or asked
+ * for in the terminal. Throws when neither is possible.
+ */
+export async function adminCredentials(
+  siteUrl: string,
+): Promise<AdminCredentials> {
+  const origin = new URL(siteUrl).origin;
   const email = process.env.PAYLOAD_ADMIN_EMAIL;
   const password = process.env.PAYLOAD_ADMIN_PASSWORD;
   if (email && password) {
@@ -116,18 +130,27 @@ function askHidden(): Promise<string> {
 
   return new Promise((resolve, reject) => {
     let typed = '';
+    let isSettled = false;
     const finish = (error?: Error) => {
+      if (isSettled) return;
+      isSettled = true;
       stdin.setRawMode(false);
       stdin.pause();
       stdin.off('data', onData);
+      stdin.off('end', onClose);
+      stdin.off('close', onClose);
       stdout.write('\n');
       if (error) reject(error);
       else resolve(typed);
     };
+    const onClose = () => finish(new Error('input closed before a password'));
     const onData = (chunk: string) => {
       for (const character of chunk) {
         if (character === '\r' || character === '\n') return finish();
-        if (character === '\u0003') return finish(new Error('cancelled'));
+        // Ctrl-C and Ctrl-D cancel rather than becoming part of the password.
+        if (character === '\u0003' || character === '\u0004') {
+          return finish(new Error('cancelled'));
+        }
         if (character === '\u007f' || character === '\b') {
           typed = typed.slice(0, -1);
         } else {
@@ -136,6 +159,8 @@ function askHidden(): Promise<string> {
       }
     };
     stdin.on('data', onData);
+    stdin.once('end', onClose);
+    stdin.once('close', onClose);
   });
 }
 
