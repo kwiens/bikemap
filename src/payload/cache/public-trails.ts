@@ -27,7 +27,8 @@ export const DEFER_PUBLIC_TRAIL_CACHE_EXPIRY = 'deferPublicTrailCacheExpiry';
 
 /**
  * Expires every public trail cache entry. Throws outside a Next request, so
- * only the site itself can call it; scripts go through `/api/map/cache`.
+ * only the site itself can call it; scripts go through
+ * `POST /api/trails/expire-public-cache`.
  */
 export function expirePublicTrailCache(): void {
   for (const tag of [

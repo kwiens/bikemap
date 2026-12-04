@@ -119,12 +119,29 @@ script remains available for the historical Mapbox-vector-tile workflow.
 Run against a deployed database, pass the site's URL so its public trail cache
 is expired when the run finishes. Saves made by a script can't expire it
 themselves, and the sidebar would show the old numbers for up to a day. The
-request is signed with `PAYLOAD_SECRET`, so use that deployment's secret:
+script signs in to that site as an admin to do it: it reads
+`PAYLOAD_ADMIN_EMAIL` and `PAYLOAD_ADMIN_PASSWORD`, or asks in the terminal.
+
+To reach the production database, pull its variables into a file outside the
+repository and pass that file explicitly. `pnpm backfill:elevation` loads
+`.env.local`, which normally points at a local database, so call the script
+directly. `PAYLOAD_SECRET` is a sensitive Vercel variable and pulls as a
+placeholder; the script's trail writes don't use it, so give this one process
+a throwaway secret:
 
 ```bash
-pnpm backfill:elevation -- --city=bend --force --site-url=https://ridebend.org
-pnpm cache:expire-trails -- --site-url=https://ridebend.org   # on its own
+vercel env pull /tmp/production.env --environment=production --scope <team> --yes
+PAYLOAD_SECRET=$(openssl rand -hex 32) npx tsx --env-file=/tmp/production.env \
+  scripts/backfill-elevation-profiles.ts --city=bend --force --dry-run
+PAYLOAD_SECRET=$(openssl rand -hex 32) npx tsx --env-file=/tmp/production.env \
+  scripts/backfill-elevation-profiles.ts --city=bend --force \
+  --site-url=https://www.ridebend.org
+rm /tmp/production.env
 ```
+
+Check that the dry run reports the city's expected trail count before writing.
+To expire the cache on its own:
+`pnpm cache:expire-trails -- --site-url=https://www.ridebend.org`.
 
 For an individual trail, the Payload admin's **Measurements** tab renders the
 stored chart. It recalculates from saved geometry, or repopulates the bundled

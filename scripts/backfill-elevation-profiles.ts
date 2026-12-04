@@ -25,9 +25,11 @@
  *
  * Against a deployed database, also pass that site's URL so its public trail
  * cache is expired once at the end; saves made here cannot expire it, and the
- * sidebar would show the old numbers for up to a day:
+ * sidebar would show the old numbers for up to a day. That signs in to the site
+ * as an admin (PAYLOAD_ADMIN_EMAIL / PAYLOAD_ADMIN_PASSWORD, or a prompt), and
+ * docs/DEPLOYING.md covers reaching a deployed database:
  *
- *   pnpm backfill:elevation -- --city=chattanooga --force --site-url=https://bikechatt.com
+ *   pnpm backfill:elevation -- --city=chattanooga --force --site-url=https://www.bikechatt.com
  *
  * `--multipart` limits the run to trails whose line is in more than one piece.
  * Those are the only profiles that depend on the order the pieces are walked
@@ -41,6 +43,7 @@ import { parseTrailGeometry } from '../src/payload/osm/geometry';
 import { measureParts } from '../src/payload/osm/measure';
 import { DEFER_PUBLIC_TRAIL_CACHE_EXPIRY } from '../src/payload/cache/public-trails';
 import {
+  adminCredentials,
   expirePublicTrailCache,
   parseSiteUrl,
 } from './expire-public-trail-cache';
@@ -89,7 +92,8 @@ function parseCityArg(value: string | undefined): CityId {
   return value;
 }
 
-async function main() {
+/** Resolves to the process exit code. */
+async function main(): Promise<number> {
   const { city, dryRun, force, multipartOnly, siteUrl } = parseArgs(
     process.argv.slice(2),
   );
@@ -99,6 +103,10 @@ async function main() {
       'NEXT_PUBLIC_MAPBOX_TOKEN is required — elevation comes from Mapbox Terrain-RGB.',
     );
   }
+  // Asked for before any write, so a missing credential stops the run while
+  // nothing has changed instead of after every row is already rewritten.
+  const credentials =
+    siteUrl && !dryRun ? await adminCredentials(siteUrl) : undefined;
 
   const payload = await getPayload({ config });
   const result = await payload.find({
@@ -187,7 +195,7 @@ async function main() {
   );
 
   if (dryRun || measured === 0) {
-    return;
+    return 0;
   }
   if (!siteUrl) {
     payload.logger.info(
@@ -195,18 +203,23 @@ async function main() {
         '`pnpm cache:expire-trails -- --site-url=<site>` or the sidebar can ' +
         'show the old numbers for up to a day.',
     );
-    return;
+    return 0;
   }
-  const expiry = await expirePublicTrailCache(siteUrl);
+  const expiry = await expirePublicTrailCache(siteUrl, credentials);
   if (expiry.ok) {
     payload.logger.info(expiry.message);
-  } else {
-    payload.logger.warn(expiry.message);
+    return 0;
   }
+  // The trails were written, but a wrapper must be able to tell that the
+  // deployed sidebar is still serving the old numbers.
+  payload.logger.error(
+    `${expiry.message} Trails were updated; run \`pnpm cache:expire-trails\` to retry.`,
+  );
+  return 1;
 }
 
 main()
-  .then(() => process.exit(0))
+  .then((exitCode) => process.exit(exitCode))
   .catch((error) => {
     console.error(error);
     process.exit(1);
