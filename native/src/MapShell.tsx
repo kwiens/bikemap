@@ -75,14 +75,16 @@ type SiteWebView = WebView<object>;
  * The public map in a WebView, with the app answering its bridge commands:
  * GPS, keep-awake, the compass and the share sheet.
  *
- * The WebView is inset by the safe areas rather than drawn under them. The
- * page pads itself with `env(safe-area-inset-*)`, which reads zero in an
- * inset WebView, so its controls land where they do in a browser on both
- * platforms. (Android WebViews report those insets inconsistently when a
- * view is drawn edge to edge; going full-bleed needs device testing first.)
+ * On iOS the WebView is drawn edge to edge, under the status bar and the home
+ * indicator. The page declares `viewport-fit=cover` and pads its controls
+ * with `env(safe-area-inset-*)`, which WKWebView reports, so they clear the
+ * notch while the map fills the screen. Android stays inset by the safe
+ * areas: its WebViews report those insets inconsistently edge to edge, so
+ * going full-bleed there needs device testing first.
  */
 export function MapShell() {
-  const insets = useSafeAreaInsets();
+  const safeAreaInsets = useSafeAreaInsets();
+  const insets = Platform.OS === 'ios' ? NO_INSETS : safeAreaInsets;
   const webViewRef = useRef<SiteWebView>(null);
   // Created and disposed by the effect below, so a remount (Fast Refresh,
   // Strict Mode) gets a fresh host instead of a disposed one that would
@@ -376,9 +378,12 @@ function hideSplash(): void {
 
 const PAGE_BACKGROUND = '#f3f4f6';
 
+const NO_INSETS = { top: 0, right: 0, bottom: 0, left: 0 };
+
 const styles = StyleSheet.create({
   container: { flex: 1 },
-  // Overlays cover the page only, so the safe areas keep the theme colour.
+  // Overlays cover the page only, so Android's inset safe areas keep the
+  // theme colour.
   page: { flex: 1 },
   webView: { flex: 1, backgroundColor: PAGE_BACKGROUND },
   cover: {

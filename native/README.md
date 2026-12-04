@@ -249,11 +249,12 @@ elements by visible text; DOM ids and data attributes are not exposed on iOS.
 
 Decisions worth knowing before changing `MapShell`:
 
-- **The WebView is inset by the safe areas**, not drawn under them. The page
-  pads itself with `env(safe-area-inset-*)`, which reads zero in an inset
-  view, so its controls sit where they do in a browser. Android WebViews
-  report those insets inconsistently edge to edge; going full-bleed needs
-  device testing first.
+- **On iOS the WebView is drawn edge to edge**, under the status bar and
+  the home indicator. The page declares `viewport-fit=cover` and pads its
+  controls with `env(safe-area-inset-*)`, so they clear the notch while the
+  map fills the screen. **On Android it is inset by the safe areas**:
+  Android WebViews report those insets inconsistently edge to edge, so
+  going full-bleed there needs device testing first.
 - **A dead web process is replaced, not reloaded.** Both platforms kill a
   backgrounded WebView's process under memory pressure, leaving a blank
   view. `MapShell` remounts the WebView when the app is next active. The
