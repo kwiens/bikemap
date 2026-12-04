@@ -308,7 +308,11 @@ host's answer with the mirror, one ride at a time:
 - A name that differs is replaced by the host's.
 
 The list shown is the host's rides plus any that have not been copied up yet.
-Nothing leaves IndexedDB because it was copied, so a copy interrupted by a
+The list does not wait for the copy: it runs behind it, one ride at a time,
+and stops at the first failure. Saves, renames and deletes take turns with
+it, so a copy in flight never overwrites a rename, and a ride deleted in
+this session is never copied up again. Nothing leaves IndexedDB because it
+was copied, so a copy interrupted by a
 reload, a killed app or a failing host simply continues at the next list. A
 ride the host answers `invalid` is not sent again in that page session.
 

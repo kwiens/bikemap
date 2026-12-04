@@ -311,10 +311,19 @@ anyway. So the app keeps its own copy:
   Android backups are encrypted, and the files are not readable by other
   apps or shown in Files. Android's cloud backup stops for the whole app past
   25 MB, roughly a hundred hours of rides. Compressing ride files is the fix
-  if that starts to matter. The recording journal
-  (`src/adapters/journal-files.ts`) is in `Documents` too. It holds only
-  unsaved fixes of a ride in progress, so moving it to a non-backed-up
-  directory is a reasonable follow-up; it is not part of this change.
+  if that starts to matter.
+- **The recording journal is backed up too, for now.** The journal
+  (`src/adapters/journal-files.ts`) is also in `Documents`. It holds only
+  the unsaved fixes of a ride in progress and is deleted when the ride
+  stops, so a backup catches it only if one runs mid-ride. Leaving it there
+  is deliberate, because both alternatives are worse:
+  - `Paths.cache` is purged under storage pressure, possibly mid-ride,
+    which defeats the journal.
+  - `expo-file-system` cannot exclude a file from backup, so a real
+    exclusion needs native code: Android backup rules through a config
+    plugin (`data_extraction_rules.xml` and `full_backup_content`), and
+    `isExcludedFromBackup` on iOS through a local module. Either means a
+    new store build that has to be checked on devices.
 - **What still loses rides.** Uninstalling the app deletes these files as
   well. Only a server copy would survive that, and there is none.
 

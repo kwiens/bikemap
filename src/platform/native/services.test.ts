@@ -461,6 +461,8 @@ describe('saved rides', () => {
     );
     idb.saveRide.mockClear();
     const saved = rides.save(RIDE);
+    // Saves take turns with the background copy, so this goes out a tick later.
+    await vi.waitFor(() => expect(bridge.sent).toHaveLength(1));
     expect(bridge.sent).toEqual([
       { type: 'rides/save', requestId: 1, ride: RIDE },
     ]);
