@@ -25,7 +25,9 @@
  *
  * Against a deployed database, also pass that site's URL so its public trail
  * cache is expired once at the end; saves made here cannot expire it, and the
- * sidebar would show the old numbers for up to a day:
+ * sidebar would show the old numbers for up to a day. That signs in to the site
+ * as an admin (PAYLOAD_ADMIN_EMAIL / PAYLOAD_ADMIN_PASSWORD, or a prompt), and
+ * docs/DEPLOYING.md covers reaching a deployed database:
  *
  *   pnpm backfill:elevation -- --city=chattanooga --force --site-url=https://bikechatt.com
  *

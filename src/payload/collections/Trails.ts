@@ -11,6 +11,7 @@ import {
   invalidatePublicTrailDataAfterChange,
   invalidatePublicTrailDataAfterDelete,
 } from '@/payload/cache/public-trails';
+import { expirePublicTrailCacheEndpoint } from '@/payload/endpoints/expire-public-trail-cache';
 import { recalculateTrailElevation } from '@/payload/endpoints/recalculate-trail-elevation';
 import { trailNetwork } from '@/payload/endpoints/trail-network';
 import { previewTrailGeometry } from '@/payload/endpoints/preview-trail-geometry';
@@ -94,6 +95,11 @@ export const Trails: CollectionConfig = {
       handler: trailNetwork,
       method: 'get',
       path: '/network',
+    },
+    {
+      handler: expirePublicTrailCacheEndpoint,
+      method: 'post',
+      path: '/expire-public-cache',
     },
   ],
   fields: [
