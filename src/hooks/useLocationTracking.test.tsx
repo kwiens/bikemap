@@ -1,7 +1,7 @@
 /** @vitest-environment jsdom */
 
 import React from 'react';
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { renderHook, act } from '@testing-library/react';
 import { MAP_EVENTS } from '@/events';
 import { PlatformProvider } from '@/platform/context';
@@ -10,6 +10,7 @@ import type {
   PositionError,
   PositionFix,
 } from '@/platform/types';
+import { setSheetInset } from '@/utils/sheet-inset';
 import { useLocationTracking } from './useLocationTracking';
 
 const markerInstances: FakeMarker[] = [];
@@ -359,5 +360,104 @@ describe('useLocationTracking', () => {
     expect(platform.unsubscribe).toHaveBeenCalled();
     expect(platform.stopHeading).toHaveBeenCalled();
     expect(markerInstances[0].remove).toHaveBeenCalled();
+  });
+});
+
+describe('useLocationTracking above a phone sheet', () => {
+  // A sheet covering the bottom 300 px of an 800 px map.
+  const SHEET_PADDING = {
+    padding: { top: 0, right: 0, left: 0, bottom: 300 },
+    retainPadding: false,
+  };
+
+  beforeEach(() => {
+    markerInstances.length = 0;
+    vi.useRealTimers();
+    vi.stubGlobal('innerHeight', 800);
+    setSheetInset('test-sheet', 300);
+  });
+
+  afterEach(() => {
+    setSheetInset('test-sheet', 0);
+    vi.unstubAllGlobals();
+  });
+
+  it('flies to and follows the rider in the part the sheet leaves visible', () => {
+    vi.useFakeTimers();
+    const platform = fakePlatform();
+    const { result, map } = renderTracking(platform);
+    act(() => result.current.setTracking(true));
+    act(() => platform.emit(FIX));
+    expect(map.flyTo).toHaveBeenCalledWith(
+      expect.objectContaining({
+        center: [FIX.lng, FIX.lat],
+        ...SHEET_PADDING,
+      }),
+    );
+    act(() => {
+      vi.advanceTimersByTime(1000);
+    });
+    expect(map.jumpTo).toHaveBeenCalledWith({
+      center: [FIX.lng, FIX.lat],
+      ...SHEET_PADDING,
+    });
+  });
+
+  it('turns the map around the rider in compass mode', async () => {
+    const platform = fakePlatform();
+    const { result, map } = renderTracking(platform);
+    await act(() => result.current.cycleMode());
+    // Standing still, so the compass (not the GPS course) sets the heading.
+    act(() => platform.emit({ ...FIX, speed: 0 }));
+    await act(() => result.current.cycleMode());
+    act(() => platform.turn(45));
+    expect(map.easeTo).toHaveBeenCalledWith(
+      expect.objectContaining({
+        bearing: 45,
+        around: { lng: FIX.lng, lat: FIX.lat },
+      }),
+    );
+  });
+
+  it('re-centres once when the sheet settles at a new height', () => {
+    vi.useFakeTimers();
+    const platform = fakePlatform();
+    const { result, map } = renderTracking(platform);
+    act(() => result.current.setTracking(true));
+    act(() => platform.emit(FIX));
+    act(() => setSheetInset('test-sheet', 120));
+    expect(map.easeTo).not.toHaveBeenCalled();
+    act(() => {
+      vi.advanceTimersByTime(150);
+    });
+    expect(map.easeTo).toHaveBeenCalledTimes(1);
+    expect(map.easeTo).toHaveBeenCalledWith(
+      expect.objectContaining({
+        center: [FIX.lng, FIX.lat],
+        padding: { top: 0, right: 0, left: 0, bottom: 120 },
+        retainPadding: false,
+      }),
+    );
+  });
+
+  it('leaves the camera alone when not following or when paused', () => {
+    vi.useFakeTimers();
+    const platform = fakePlatform();
+    const { result, map, pauseRecenterUntil } = renderTracking(platform);
+    // Not following.
+    act(() => setSheetInset('test-sheet', 120));
+    act(() => {
+      vi.advanceTimersByTime(150);
+    });
+    expect(map.easeTo).not.toHaveBeenCalled();
+    // Following, but a selection fit or a gesture has the camera.
+    act(() => result.current.setTracking(true));
+    act(() => platform.emit(FIX));
+    pauseRecenterUntil.current = Date.now() + 5_000;
+    act(() => setSheetInset('test-sheet', 300));
+    act(() => {
+      vi.advanceTimersByTime(150);
+    });
+    expect(map.easeTo).not.toHaveBeenCalled();
   });
 });
