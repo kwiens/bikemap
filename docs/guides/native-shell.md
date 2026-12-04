@@ -325,10 +325,14 @@ rename of a ride not yet copied up (`not-found`) renames the mirror's copy. A
 load asks the host, falls back to the mirror, and caches in the mirror a ride
 it lacked.
 
-**Host storage.** The Expo app keeps one JSON file per ride and an
+**Host storage.** The Expo app keeps one file per ride and an
 `index.json` of summaries and tombstones in `Documents/rides` (iOS) or
 `files/rides` (Android), via `expo-file-system`
 (`native/src/adapters/ride-files.ts` over the pure `native/src/rides/store.ts`).
+A ride file stores the track as whole-number deltas in 1e-7°, 1 cm and 1 ms
+units (`native/src/rides/ride-file.ts`), about a seventh of the plain JSON. A
+ride loaded from the host therefore matches the page's copy to the
+centimetre, not to the last bit.
 Each write goes to a temporary file that is then moved into place. Opening the
 store makes the index agree with the directory:
 

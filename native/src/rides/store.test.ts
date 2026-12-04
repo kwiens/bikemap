@@ -2,6 +2,7 @@ import type { RecordedRide } from '@bikemap/platform/types';
 import { describe, expect, it, vi } from 'vitest';
 import { memoryRideFiles } from './memory-files';
 import { INDEX_FILE, MAX_TOMBSTONES, createHostRideStore } from './store';
+import { RIDE_FILE_FORMAT } from './ride-file';
 
 function ride(id: string, overrides: Partial<RecordedRide> = {}): RecordedRide {
   return {
@@ -229,6 +230,30 @@ describe('host ride store', () => {
     expect(deletedIds).not.toContain('r0');
     expect(deletedIds).not.toContain('r1');
     expect(deletedIds).toContain(`r${MAX_TOMBSTONES + 1}`);
+  });
+
+  it('writes rides in the compact format', async () => {
+    const files = memoryRideFiles();
+    const store = createHostRideStore(files);
+    await store.save(ride(UUID), false);
+    const stored = JSON.parse(files.files.get(`ride-${UUID}.json`)!);
+    expect(stored.format).toBe(RIDE_FILE_FORMAT);
+    expect(stored.track.deltas).toHaveLength(8);
+    expect(await store.load(UUID)).toEqual(ride(UUID));
+  });
+
+  it('reads and renames a plain-JSON ride written by an earlier build', async () => {
+    const files = memoryRideFiles();
+    // No index either: the store adopts the file when it opens.
+    files.files.set('ride-old.json', JSON.stringify(ride('old')));
+    const store = createHostRideStore(files);
+    expect((await store.list()).rides.map((r) => r.id)).toEqual(['old']);
+    expect(await store.load('old')).toEqual(ride('old'));
+    await store.rename('old', 'Renamed');
+    expect(JSON.parse(files.files.get('ride-old.json')!).format).toBe(
+      RIDE_FILE_FORMAT,
+    );
+    expect((await store.load('old'))?.name).toBe('Renamed');
   });
 
   it('retries opening after the directory could not be read', async () => {

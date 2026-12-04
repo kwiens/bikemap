@@ -1,4 +1,5 @@
-// Saved rides on disk: one JSON file per ride and an index, in
+// Saved rides on disk: one compact file per ride (src/rides/ride-file.ts)
+// and an index, in
 // `Documents/rides` (iOS) or `files/rides` (Android).
 //
 // Those directories are included in the rider's own device backups (iCloud or
@@ -7,8 +8,8 @@
 // history: the point of keeping rides here is that they survive what the
 // WebView's storage does not, a new phone included, and the backups belong to
 // the rider. They are not readable by other apps and not exposed in Files.
-// Android's cloud backup stops for the whole app past 25 MB, about a hundred
-// hours of rides; device-to-device transfer has no such cap.
+// Android's cloud backup stops for the whole app past 25 MB, about 450 hours
+// of rides in that format; device-to-device transfer has no such cap.
 
 import { Directory, File, Paths } from 'expo-file-system';
 import {

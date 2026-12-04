@@ -291,13 +291,20 @@ offline service worker (see "Decisions" above), but the page does not ask
 for persistence, and a grant would not survive an uninstall or a restore
 anyway. So the app keeps its own copy:
 
-- **Where.** `src/adapters/ride-files.ts` writes one JSON file per ride plus
+- **Where.** `src/adapters/ride-files.ts` writes one file per ride plus
   `index.json` to `Documents/rides` (iOS) or `files/rides` (Android), through
   `expo-file-system`. The logic is in `src/rides/store.ts`, pure and tested
   against `src/rides/memory-files.ts`. The protocol, and how the page
   reconciles its IndexedDB mirror with this store (which is also how rides
   saved before this existed are copied up), is "Saved rides" in
   `../docs/guides/native-shell.md`.
+- **Compact ride files.** A ride's track is stored as a flat list of small
+  whole-number changes from one point to the next (`src/rides/ride-file.ts`,
+  format `bikemap-ride/2`), in units of 1e-7° (about 1 cm), 1 cm of altitude
+  and 1 ms. Those units are below GPS accuracy. On a realistic one-hour
+  track a point takes 16 bytes instead of 107 as plain JSON, so a file is
+  15% of the size. No compression library is involved, the file is still
+  JSON, and plain-JSON rides from earlier builds still read.
 - **Why files, not `expo-sqlite`.** A ride is a document that is written once,
   renamed rarely and always read whole. Files fit that, and the index is a
   small summary list. `expo-file-system` (58.0.16) is already in the build,
@@ -310,8 +317,9 @@ anyway. So the app keeps its own copy:
   prevent, a new phone included. The backups belong to the rider: iCloud and
   Android backups are encrypted, and the files are not readable by other
   apps or shown in Files. Android's cloud backup stops for the whole app past
-  25 MB, roughly a hundred hours of rides. Compressing ride files is the fix
-  if that starts to matter.
+  25 MB. That is about 450 hours of riding at one fix a second in the
+  compact format, against about 70 hours as plain JSON. Device-to-device
+  transfer has no such cap.
 - **The recording journal is backed up too, for now.** The journal
   (`src/adapters/journal-files.ts`) is also in `Documents`. It holds only
   the unsaved fixes of a ride in progress and is deleted when the ride

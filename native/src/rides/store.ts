@@ -1,5 +1,5 @@
-// The app's store of record for saved rides: one JSON file per ride and an
-// index of their summaries, plus the ids of deleted rides (tombstones), so
+// The app's store of record for saved rides: one file per ride (compact,
+// see ride-file.ts) and a JSON index of their summaries, plus the ids of deleted rides (tombstones), so
 // the page can tell a ride the rider deleted from one this store never had.
 //
 // Pure logic over `RideFiles`; the expo-file-system implementation is
@@ -7,11 +7,11 @@
 // a save never interleave their index writes.
 
 import {
-  parseRide,
   parseRideSummary,
   type RideStoreError,
 } from '@bikemap/platform/native/protocol';
 import type { RecordedRide, RideSummary } from '@bikemap/platform/types';
+import { decodeRideFile, encodeRideFile } from './ride-file';
 
 /**
  * The directory the store owns. `write` must be atomic (write elsewhere,
@@ -165,7 +165,7 @@ export function createHostRideStore(
           if (current.deleted.has(ride.id)) {
             await commit(current, (index) => index.deleted.delete(ride.id));
           }
-          await files.write(file, JSON.stringify(ride));
+          await files.write(file, encodeRideFile(ride));
           await commit(current, (index) => {
             index.rides.set(ride.id, { file, summary: summarize(ride) });
           });
@@ -183,7 +183,7 @@ export function createHostRideStore(
         if (!ride) return { ok: false, error: 'storage' };
         ride.name = name;
         try {
-          await files.write(entry.file, JSON.stringify(ride));
+          await files.write(entry.file, encodeRideFile(ride));
           await commit(current, (index) => {
             index.rides.set(id, {
               file: entry.file,
@@ -330,7 +330,7 @@ async function readRide(
 ): Promise<RecordedRide | null> {
   try {
     const raw = await files.read(name);
-    return raw === null ? null : parseRide(JSON.parse(raw));
+    return raw === null ? null : decodeRideFile(raw);
   } catch (error) {
     log('A ride file is unreadable', { name, error });
     return null;
