@@ -6,6 +6,17 @@
   open tiles), [offline.md](../guides/offline.md) (the service worker this
   extends), `native/README.md` "Native map: the plan" (Mapbox now, our own
   tiles later, so MapLibre).
+- **Replaces, in de-mapbox.md:** the basemap choice (OpenFreeMap online,
+  PMTiles only for self-hosters), the terrain choice (AWS Terrain Tiles)
+  and the geocoder choice (Nominatim). Why:
+  - OpenFreeMap is a hosted z/x/y service that can't be saved offline as
+    one file.
+  - AWS Terrain Tiles have been frozen since 2017 and stop at z15;
+    Mapterhorn is current, open, and ships PMTiles extracts.
+  - Nothing needs a geocoder (step 1).
+
+  The rest of de-mapbox.md (library swap, overlay data, phases 0 and 5)
+  still stands.
 
 ## The short version
 
@@ -99,9 +110,35 @@ the bucket (docs.protomaps.com/pmtiles/cloud-storage):
 - A host the CSP allows: add it to the city provider's
   `contentSecurity.connectSrc`. `embed-headers.ts` already unions every
   city's.
+- **One bucket for every environment.** Preview and production read the
+  same immutable files, so a preview can never change what production
+  serves.
 
 Same-origin hosting (`public/`) is possible but wrong here: 25–50 MB per
 city in git, and on every deploy.
+
+**Where each city's region comes from.** Nothing is hand-maintained. The
+bboxes in the size tables were for measuring only. `scripts/basemap-extract.ts`
+reads each city's published trails and routes
+(`/api/map/trails?city=…`, `/api/map/routes?city=…` on production) and
+buffers their lines by 2 km. It merges the result into one GeoJSON
+MultiPolygon and passes it to `pmtiles extract --region`. A new trail in a
+new valley widens the next extract by itself. A city with no published
+trails yet falls back to a bbox around `MapConfig.defaultView.center`.
+
+**Credentials.** The workflow writes with an R2 API token scoped to that
+one bucket, held as GitHub Actions secrets `R2_ACCOUNT_ID`,
+`R2_ACCESS_KEY_ID` and `R2_SECRET_ACCESS_KEY` (S3-compatible, so
+`aws s3 cp` works). The app never writes, so it needs no secret at runtime.
+Step 3 documents these in `docs/DEPLOYING.md` next to the Mapbox token.
+
+**A fork without R2** has two choices:
+- Stay on `kind: 'mapbox'` (the default, unchanged).
+- Run the same script and upload the file to any static host that answers
+  Range requests with CORS (S3, GCS, nginx, Caddy; see Protomaps'
+  cloud-storage page), then set the city's basemap URL.
+
+Nothing in the app is specific to R2.
 
 **Updating.** A scheduled workflow (monthly) runs `pmtiles extract` for each
 city into R2 and opens a PR bumping the build date in that city's provider
@@ -196,8 +233,13 @@ OfflineExtractSource implements pmtiles.Source
 protocol.add(new PMTiles(new OfflineExtractSource(url)))
 ```
 
+- **One module owns the offline copy**: `src/utils/offline-basemap.ts`.
+  It saves, picks the build to use, and deletes builds it has replaced.
+  The worker never cleans it up.
 - **Saving** is a ranged download in 1 MiB chunks into the cache
-  `basemap-<city>-<build>`. Each ranged fetch answers 206, which
+  `<storageKeyPrefix>-basemap-<build>` (`bikechatt-basemap-20261203`). That
+  is `SiteConfig.storageKeyPrefix`, the prefix every other device key
+  already uses. Each ranged fetch answers 206, which
   `Cache.put` rejects, so each chunk's body is re-wrapped in a new `200`
   `Response` and keyed `<url>?chunk=<i>`. It is resumable, shows progress, and a tile read
   touches one or two chunks, never the whole file.
@@ -211,7 +253,7 @@ protocol.add(new PMTiles(new OfflineExtractSource(url)))
   - It is unit-testable in Vitest with a fake `caches`.
 - **The cache name must not start with `bikemap-`.** The worker deletes
   every `bikemap-*` cache it doesn't own on activate (`sw.js` activate
-  handler).
+  handler). Neither city prefix does.
 - **Worker change:** `ruleFor` returns `null` for `*.pmtiles`, which covers
   a same-origin dev copy. Glyphs and sprite live in `public/` and use the
   existing rule.
@@ -281,15 +323,15 @@ L ≈ a week or more.
 
 | # | Step | Size | Visible change |
 |---|---|---|---|
-| 1 | **Delete the geocoder** and its provider field. | S | None |
-| 2 | **Provider kind.** `MapProviderConfig` becomes a union (sketch below). `src/lib/map-gl.ts` loads the library by kind. Types move to MapLibre's. CSS selectors are duplicated. Every city stays `kind: 'mapbox'`. | M | None |
+| 1 | **Delete the geocoder.** Remove `geocodeAddress`, `geocoderUrl` from `MapProviderConfig` and its CSP use, and the address-only branch of `Map.tsx`'s `center-location` handler. `LocationProps.address` stays, because it is display text. | S | None |
+| 2 | **Provider kind.** `MapProviderConfig` becomes a union (sketch below). `src/lib/map-gl.ts` loads the library by kind. Types move to MapLibre's. CSS selectors are duplicated. Every city stays `kind: 'mapbox'`. The provider factory computes `kind` from one build-time list, `NEXT_PUBLIC_MAPLIBRE_CITIES` (comma-separated ids, empty by default). That list is the only switch. Add it to `.env.example`, and to the "Adding a city" notes in `CLAUDE.md`/`AGENTS.md`. | M | None |
 | 3 | **Extract pipeline.** `scripts/basemap-extract.sh` (bbox or `--region` per city), R2 bucket with CORS, the monthly workflow that opens a bump PR. First extracts for both cities. | S | None |
-| 4 | **MapLibre renderer.** The generated and tuned style, self-hosted glyphs and sprite, the Maki images, the `pmtiles` protocol, attribution. Behind `kind: 'maplibre'`, enabled for a city only in development and on previews (one literal `NEXT_PUBLIC_MAPLIBRE_CITIES` list; Next inlines only literal `process.env.NEXT_PUBLIC_*` reads, so a per-city name computed at runtime would be undefined in the browser). Our layers already attach at runtime and port unchanged. Includes the visual pass on both cities. | L | Preview only |
+| 4 | **MapLibre renderer.** The generated and tuned style, self-hosted glyphs and sprite, the Maki images, the `pmtiles` protocol, attribution. Behind `kind: 'maplibre'`, turned on by setting `NEXT_PUBLIC_MAPLIBRE_CITIES` in the Development and Preview environments only. It is one literal variable because Next inlines only literal `process.env.NEXT_PUBLIC_*` reads. Our layers already attach at runtime and port unchanged. Includes the visual pass on both cities. | L | Preview only |
 | 5 | **Offline extract.** `OfflineExtractSource`, the save and update flow, the sidebar control, the `persist()` call, the worker's `.pmtiles` exclusion. Tests: chunk math, partial-download refusal, update swap, a Vitest `caches` fake, and the existing worker suite. | M | Preview: map offline |
 | 6 | **Terrain.** Mapterhorn as `provider.dem` for MapLibre cities, a terrain extract in the same pipeline, `dem.ts` reading it (Bend gains offline correction), optional hillshade. Regenerate `public/data/osm-elevation/` for a city whose DEM changes, or keep that city's pane on the Mapbox DEM until step 9. | M | Hillshade; Bend ride correction |
-| 7 | **Switch Bend in production.** Its routes and trails are runtime sources already, and it has no Studio-baked routes. Watch the console and a week of use. | S | Bend basemap restyled, offline |
+| 7 | **Switch Bend in production:** add `bend` to `NEXT_PUBLIC_MAPLIBRE_CITIES` for Production and redeploy. Its routes and trails are runtime sources already, and it has no Studio-baked routes. Watch the console and a week of use. | S | Bend basemap restyled, offline |
 | 8 | **Import Chattanooga's remaining `studio` routes** into Payload geometry (`pnpm db:import:chattanooga-routes` imports the verified route shapefile), then switch Chattanooga. Remove `public/terrain/13` once `dem.ts` reads the extract. | M | Chattanooga likewise |
-| 9 | **Later, separate:** move `trailMeasurementDem` with a full re-measure, then drop `mapbox-gl` from the public bundle (admin editors aside). | M | Trail numbers shift slightly |
+| 9 | **Later, separate:** move `trailMeasurementDem` to Mapterhorn with a full re-measure, which also regenerates `public/data/osm-elevation/` so the pane's headline and chart share a DEM. Then end the bridge: remove the `kind: 'mapbox'` branch, `loadOptimizedMapStyle`/`removeStyleData`, `src/data/mapbox-style.ts`, the duplicated `.mapboxgl-*` selectors, the Mapbox CSP hosts, `NEXT_PUBLIC_MAPLIBRE_CITIES`, and `mapbox-gl` from the public bundle. The admin editors keep Mapbox for satellite imagery until there is an open alternative. | M | Trail numbers shift slightly |
 
 Steps 1, 3 and 6's pipeline part can run in parallel with step 2. Step 4 is
 where the time goes; most of it is the style.
@@ -324,7 +366,8 @@ export type MapProviderConfig = MapboxProvider | MapLibreProvider;
 - `editorBasemaps` and `trailMeasurementDem` stay outside the union because
   they are global.
 - The embed follows its city's provider with no extra work.
-- Rollback is a one-line config change. A rider who switches cities
+- Rollback is removing the city from `NEXT_PUBLIC_MAPLIBRE_CITIES` and
+  redeploying; the list is read at build time. A rider who switches cities
   offline gets the other library only if its chunk was saved earlier.
 
 ## Prototype
