@@ -14,11 +14,19 @@
 // for the same reason (its webview-engine-version.ts); here the rider is
 // told, because the fix is theirs to make.
 
+// The floors are JSON so the web app's tests can read them without
+// compiling this package (src/config/native-webview-engine.test.ts checks
+// them against the site's browser targets).
+import floor from './webview-engine-floor.json';
+
 /** Chrome 111: the oldest the site's build targets. */
-export const MIN_ANDROID_WEBVIEW_CHROME = 111;
+export const MIN_ANDROID_WEBVIEW_CHROME: number = floor.androidWebViewChrome;
 
 /** Safari 16.4, which ships with iOS 16.4. */
-export const MIN_IOS_VERSION: readonly [number, number] = [16, 4];
+export const MIN_IOS_VERSION: readonly [number, number] = [
+  floor.ios[0],
+  floor.ios[1],
+];
 
 /**
  * Android 7–9 (API 24–28) use Chrome itself as the WebView whenever it is

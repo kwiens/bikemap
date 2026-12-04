@@ -101,10 +101,11 @@ Android SDK). Native builds happen on EAS; see README "Building".
   `history.pushState`. Use the document-start message
   (`src/bridge/document-start.ts`).
 - **The engine minimums follow the site's browser targets.**
-  `MIN_ANDROID_WEBVIEW_CHROME` and `MIN_IOS_VERSION` in
-  `src/webview-engine.ts` mirror the web app's build targets (Next's
-  default, Chrome 111 / Safari 16.4); `src/config/native-webview-engine.test.ts`
-  at the root fails when they drift. On Android the WebView's own version
+  `src/webview-engine-floor.json` (read by `src/webview-engine.ts`) mirrors
+  the web app's build targets (Next's default, Chrome 111 / Safari 16.4);
+  `src/config/native-webview-engine.test.ts` at the root fails when they
+  drift. It is JSON so that test can read it without compiling the app,
+  whose tsconfig extends Expo's. On Android the WebView's own version
   decides, never the Android version: it updates through the Play Store
   independently of the OS. On Android 7–9 that WebView is Chrome itself
   (when installed and enabled), so the screen sends those riders to Chrome,
