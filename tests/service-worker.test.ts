@@ -324,14 +324,111 @@ describe('service worker: trail and route data', () => {
 
   it('forgets the least recently refreshed profiles past its limit', async () => {
     const worker = startWorker();
-    for (let i = 0; i <= 300; i++) {
+    for (let i = 0; i <= 600; i++) {
       await worker.save(`/api/map/elevation/trail-${i}?city=bend`, `${i}`);
     }
 
     const keys = await worker.keys(PROFILE_CACHE);
 
-    expect(keys).toHaveLength(300);
+    expect(keys).toHaveLength(600);
     expect(keys[0]).toBe(`${ORIGIN}/api/map/elevation/trail-1?city=bend`);
+  });
+});
+
+describe('service worker: saving every elevation chart', () => {
+  // Paths, as the page sends them (`elevationProfileUrls`).
+  const BAUXITE = {
+    database: '/api/map/elevation/bauxite?city=chattanooga',
+    file: '/data/elevation/chattanooga/bauxite.json',
+  };
+  const LOOKOUT = {
+    database: '/api/map/elevation/lookout?city=chattanooga',
+    file: '/data/elevation/chattanooga/lookout.json',
+  };
+
+  function saveProfiles(
+    worker: ReturnType<typeof startWorker>,
+    profiles: unknown[],
+  ) {
+    return worker.dispatch('message', {
+      data: { type: 'bikemap:save-profiles', profiles },
+    });
+  }
+
+  it('saves the database profile, or the file when the database has none', async () => {
+    const worker = startWorker();
+    worker.network.mockImplementation(async (url: string) =>
+      url.startsWith(`${ORIGIN}/api/map/elevation/lookout`)
+        ? new Response('missing', { status: 404 })
+        : new Response(`profile at ${url}`),
+    );
+
+    await saveProfiles(worker, [BAUXITE, LOOKOUT]);
+
+    expect(await worker.keys(PROFILE_CACHE)).toEqual(
+      expect.arrayContaining([
+        ORIGIN + BAUXITE.database,
+        ORIGIN + LOOKOUT.file,
+      ]),
+    );
+    expect(await worker.keys(PROFILE_CACHE)).toHaveLength(2);
+  });
+
+  it('opens a chart offline that the rider never opened online', async () => {
+    const worker = startWorker();
+    worker.network.mockResolvedValue(new Response('profile'));
+    await saveProfiles(worker, [BAUXITE]);
+    worker.network.mockRejectedValue(new TypeError('offline'));
+
+    const response = await worker.fetch(BAUXITE.database).response;
+
+    expect(await response?.text()).toBe('profile');
+  });
+
+  it('does not fetch a profile saved within the week again', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const worker = startWorker();
+    worker.network.mockResolvedValue(new Response('profile'));
+    await saveProfiles(worker, [BAUXITE]);
+
+    vi.setSystemTime(Date.now() + 6 * DAY_MS);
+    await saveProfiles(worker, [BAUXITE]);
+    expect(worker.network).toHaveBeenCalledOnce();
+
+    vi.setSystemTime(Date.now() + 2 * DAY_MS);
+    await saveProfiles(worker, [BAUXITE]);
+    expect(worker.network).toHaveBeenCalledTimes(2);
+  });
+
+  it('fills only the profile cache, whatever the message names', async () => {
+    const worker = startWorker();
+    worker.network.mockResolvedValue(new Response('anything'));
+
+    await saveProfiles(worker, [
+      { database: `${ORIGIN}/api/users/me`, file: `${ORIGIN}/admin` },
+      {
+        database: 'https://api.mapbox.com/x',
+        file: `${ORIGIN}/_next/static/chunks/a.js`,
+      },
+      'not a pair',
+    ]);
+
+    expect(worker.network).not.toHaveBeenCalled();
+    expect(await worker.caches.keys()).toEqual([]);
+  });
+
+  it('stops at the first network failure', async () => {
+    const worker = startWorker();
+    worker.network.mockRejectedValue(new TypeError('offline'));
+    const trails = Array.from({ length: 20 }, (_, i) => ({
+      database: `/api/map/elevation/t${i}?city=bend`,
+      file: `/data/elevation/bend/t${i}.json`,
+    }));
+
+    await saveProfiles(worker, trails);
+
+    // One request per concurrent worker, then each gives up.
+    expect(worker.network.mock.calls.length).toBeLessThanOrEqual(4);
   });
 });
 

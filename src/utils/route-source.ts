@@ -1,3 +1,4 @@
+import { noteContentResponse } from '@/utils/offline-copies';
 import type { BikeRoute } from '@/data/bike-routes';
 
 const ROUTE_FETCH_TIMEOUT_MS = 5_000;
@@ -48,6 +49,7 @@ export async function fetchRouteCollection(
 
   try {
     const response = await fetch(url, { signal: controller.signal });
+    noteContentResponse(url, response);
     if (!response.ok) {
       console.warn(`Route GeoJSON at ${url} returned ${response.status}.`);
       return null;

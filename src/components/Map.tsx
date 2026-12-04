@@ -63,6 +63,7 @@ import {
   ensureInlineRoutes,
   routeLabelLayerId,
   loadOptimizedMapStyle,
+  refreshMapContent,
   waitForMapLoad,
   queryNearbyLineFeatures,
   registerPointerCursor,
@@ -81,7 +82,14 @@ import {
   toLngLatBounds,
 } from '@/utils/map';
 import { splitRideSegments } from '@/data/ride';
-import { mapConfig } from '@/config/map.config';
+import { activeCityId, mapConfig } from '@/config/map.config';
+import type { BikeRoute } from '@/data/bike-routes';
+import { slugForTrail } from '@/data/mountain-bike-trails';
+import {
+  getOldestSavedContentMs,
+  saveOfflineCopies,
+  shouldRefreshMapContent,
+} from '@/utils/offline-copies';
 import {
   MAP_EVENTS,
   type MapEventDetails,
@@ -144,6 +152,8 @@ const MapboxMap = memo(function MapboxMap({
   const mapContainer = useRef<HTMLDivElement>(null);
   const map = useRef<mapboxgl.Map | null>(null);
   const routeArrows = useRef<RouteArrowOverlay | null>(null);
+  // The runtime routes drawn from the route GeoJSON, for refreshing it.
+  const inlineRoutesRef = useRef<BikeRoute[]>([]);
 
   const [recordingActive, setRecordingActive] = useState(false);
   // Set when init throws or the style errors — a token can be present but
@@ -765,6 +775,39 @@ const MapboxMap = memo(function MapboxMap({
     [attractions],
   );
 
+  // Regaining signal or returning to the app fetches the trails and routes
+  // again when the map shows saved copies or has been open for a while, so
+  // a rider who opened it offline, or left it in the background for a day,
+  // gets current lines without a reload.
+  useEffect(() => {
+    let lastLoadedAtMs = Date.now();
+    const refreshIfStale = () => {
+      const currentMap = map.current;
+      if (!currentMap) return;
+      const nowMs = Date.now();
+      const isStale = shouldRefreshMapContent({
+        isOnline: navigator.onLine,
+        isVisible: document.visibilityState === 'visible',
+        lastLoadedAtMs,
+        nowMs,
+        isShowingSavedCopies: getOldestSavedContentMs() !== null,
+      });
+      if (!isStale) return;
+      lastLoadedAtMs = nowMs;
+      void refreshMapContent(
+        currentMap,
+        bikeRoutesUrl,
+        inlineRoutesRef.current,
+      );
+    };
+    window.addEventListener('online', refreshIfStale);
+    document.addEventListener('visibilitychange', refreshIfStale);
+    return () => {
+      window.removeEventListener('online', refreshIfStale);
+      document.removeEventListener('visibilitychange', refreshIfStale);
+    };
+  }, []);
+
   // Initialize map on component mount
   useEffect(() => {
     if (map.current) {
@@ -869,6 +912,7 @@ const MapboxMap = memo(function MapboxMap({
           const configuredInlineRoutes = bikeRoutes.filter((route) =>
             configuredInlineIds.has(route.id),
           );
+          inlineRoutesRef.current = configuredInlineRoutes;
           if (bikeRoutesUrl) {
             ensureInlineRoutes(
               newMap,
@@ -1133,6 +1177,11 @@ const MapboxMap = memo(function MapboxMap({
           setMapReady();
           // After Mapbox's 'load': the map is drawn, not a grey placeholder.
           announcePageReady();
+          // After the map is up, so it never competes with the first draw.
+          saveOfflineCopies(
+            activeCityId,
+            getMountainBikeTrails().map(slugForTrail),
+          );
         } catch (error) {
           if (!cancelled) {
             console.error('Error initializing map:', error);
