@@ -488,6 +488,60 @@ describe('useRideRecording', () => {
     expect(result.current.isRecording).toBe(true);
   });
 
+  describe('haptics', () => {
+    function renderWithHaptics() {
+      const play = vi.fn();
+      const services = {
+        ...createWebPlatform(),
+        haptics: { play },
+      };
+      const wrapper = ({ children }: { children: ReactNode }) =>
+        PlatformProvider({ services, children });
+      const hook = renderHook(() => useRideRecording(), { wrapper });
+      return { ...hook, play };
+    }
+
+    it('warns once per loss of signal mid-ride', () => {
+      const { result, play } = renderWithHaptics();
+      act(() => {
+        result.current.startRecording();
+      });
+      act(() => {
+        simulatePosition(-85.3, 35.0);
+      });
+      const lost = { code: 2, message: 'location unknown' };
+      act(() => {
+        errorCallback?.(lost as GeolocationPositionError);
+        errorCallback?.(lost as GeolocationPositionError);
+      });
+      expect(play.mock.calls).toEqual([['warning']]);
+    });
+
+    it('plays success only once a finished ride is saved', async () => {
+      const { result, play } = renderWithHaptics();
+      act(() => {
+        result.current.startRecording();
+      });
+      await act(async () => {
+        await result.current.stopRecording();
+      });
+      // Too short to save: no success.
+      expect(play).not.toHaveBeenCalled();
+
+      act(() => {
+        result.current.startRecording();
+      });
+      act(() => {
+        simulatePosition(-85.3, 35.0);
+        simulatePosition(-85.31, 35.01);
+      });
+      await act(async () => {
+        await result.current.stopRecording();
+      });
+      expect(play.mock.calls).toEqual([['success']]);
+    });
+  });
+
   it('dispatches RIDE_RECORDING_STOP exactly once per stop, with the ride id', async () => {
     const events: CustomEvent[] = [];
     const handler = (e: Event) => events.push(e as CustomEvent);

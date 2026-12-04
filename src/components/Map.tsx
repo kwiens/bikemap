@@ -101,6 +101,7 @@ import { useMapEvent } from '@/hooks/useMapEvent';
 import { clearMapReady, onMapReady, setMapReady } from '@/utils/map-ready';
 import { takeLaunchAction } from '@/utils/launch-action';
 import { isMobileViewport, setSidebarOpen } from '@/hooks/useLayout';
+import { announcePageReady } from '@/platform/native/page-ready';
 import { fetchRouteCollection, runtimeRouteIds } from '@/utils/route-source';
 
 // Ride recording is unreachable in embed mode, and its subtree (history, GPX,
@@ -160,6 +161,12 @@ const MapboxMap = memo(function MapboxMap({
   // Set when init throws or the style errors — a token can be present but
   // revoked, which `hasMapboxToken` (a build-time constant) cannot detect.
   const [mapFailed, setMapFailed] = useState(false);
+
+  // MapUnavailable is this page's finished first screen; the app's splash
+  // screen must not wait out its timeout over it.
+  useEffect(() => {
+    if (!hasMapboxToken || mapFailed) announcePageReady();
+  }, [mapFailed]);
 
   // Track markers for attractions and bike resources
   const attractionMarkers = useRef<MarkerManager>(new MarkerManager());
@@ -1071,7 +1078,12 @@ const MapboxMap = memo(function MapboxMap({
                   : routeFeature.layer?.id;
               if (bikeRoutes.some((route) => route.id === routeId)) {
                 e.preventDefault();
-                selectionStore.select({ kind: 'route', routeId });
+                selectionStore.select(
+                  { kind: 'route', routeId },
+                  {
+                    isRiderChoice: true,
+                  },
+                );
                 return;
               }
             }
@@ -1096,7 +1108,12 @@ const MapboxMap = memo(function MapboxMap({
                   : null;
               if (trailName) {
                 e.preventDefault();
-                selectionStore.select({ kind: 'trail', trailName });
+                selectionStore.select(
+                  { kind: 'trail', trailName },
+                  {
+                    isRiderChoice: true,
+                  },
+                );
                 return;
               }
             }
@@ -1174,6 +1191,8 @@ const MapboxMap = memo(function MapboxMap({
           unsubscribeSelection = selectionStore.subscribe(applySelection);
           applySelection();
           setMapReady();
+          // After Mapbox's 'load': the map is drawn, not a grey placeholder.
+          announcePageReady();
           // After the map is up, so it never competes with the first draw.
           saveOfflineCopies(
             activeCityId,
@@ -1295,7 +1314,7 @@ const MapboxMap = memo(function MapboxMap({
       {toastMessage && (
         <div
           className={cn(
-            'absolute left-1/2 -translate-x-1/2 bg-black/65 text-white px-6 py-3 rounded-lg text-base font-medium z-1000 shadow-[0_4px_12px_rgba(0,0,0,0.3)] pointer-events-none animate-toast-fade-in top-[calc(1.25rem+env(safe-area-inset-top))]',
+            'absolute left-1/2 -translate-x-1/2 bg-black/65 text-white px-6 py-3 rounded-lg text-base font-medium z-1000 shadow-[0_4px_12px_rgba(0,0,0,0.3)] pointer-events-none animate-toast-fade-in top-[calc(1.25rem+var(--safe-top))]',
             toastFadingOut && 'animate-toast-fade-out',
           )}
         >
@@ -1322,9 +1341,8 @@ const MapboxMap = memo(function MapboxMap({
           role="button"
           tabIndex={0}
           className={cn(
-            'fixed right-[18px] top-[calc(184px+env(safe-area-inset-top))] w-10 h-10 rounded-full cursor-pointer z-501 shadow-[0_2px_4px_rgba(0,0,0,0.2)] text-white flex items-center justify-center bg-white transition-[background-color,top] duration-200 [&_svg]:w-5 active:bg-[#e5e5e5]',
-            recordingActive &&
-              'max-md:top-[calc(244px+env(safe-area-inset-top))]',
+            'fixed right-[calc(18px+var(--safe-right))] top-[calc(184px+var(--safe-top))] w-10 h-10 rounded-full cursor-pointer z-501 shadow-[0_2px_4px_rgba(0,0,0,0.2)] text-white flex items-center justify-center bg-white transition-[background-color,top] duration-200 [&_svg]:w-5 active:bg-[#e5e5e5]',
+            recordingActive && 'max-md:top-[calc(244px+var(--safe-top))]',
             tracking.isTracking &&
               !tracking.isCompassMode &&
               'bg-[rgb(165,240,255)] active:bg-[rgb(145,220,235)]',

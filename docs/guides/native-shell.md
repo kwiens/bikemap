@@ -30,7 +30,8 @@ Use `injectedJavaScriptObject` on the WebView:
       protocolVersion: 1,
       capabilities: {
         geolocation: true, keepAwake: true, heading: true, share: true,
-        backgroundRecording: true, rides: true, fileImport: true,
+        backgroundRecording: true, rides: true, haptics: true,
+        fileImport: true,
       },
     },
   }}
@@ -59,12 +60,13 @@ and clipboard sharing, so provide it for a complete WebView integration.
 `backgroundRecording` is optional too (defaults to off): without it the page
 records a ride from its own position watch, as in a browser, and nothing is
 recorded while the page cannot run. `rides` is optional as well: without it
-saved rides stay in the WebView's IndexedDB, as in a browser. `fileImport`
-(optional, off by default) says the host hands the page files the rider
-opened with the app or shared to it; without it nothing arrives.
+saved rides stay in the WebView's IndexedDB, as in a browser. So is
+`haptics`: without it the page plays none. `fileImport` (optional, off
+by default) says the host hands the page files the rider opened with the
+app or shared to it; without it nothing arrives.
 
-All four were added to version 1 after its first hosts, as optional capabilities
-and new message types only, so old apps and new pages (and the reverse) keep
+All five were added to version 1 after its first hosts, as optional capabilities
+and new message types only (as was `page/ready`, which needs no capability), so old apps and new pages (and the reverse) keep
 working with each other: a page only sends `recording/*` to a host that
 claims the capability, a host that does not know a command drops it, and a
 page drops events it does not know. That is the rule for any later addition;
@@ -72,6 +74,35 @@ changing the meaning of an existing message needs a new `PROTOCOL_VERSION`.
 An incompatible protocol uses browser services. Presence of the WebView channel
 suppresses installation prompts and service-worker registration even before
 metadata arrives or when the host uses an incompatible protocol.
+
+### Safe areas
+
+A host may draw the WebView edge to edge, under the status bar, the notch and
+the navigation bar or home indicator, as the Expo app does on both platforms.
+The page keeps its controls clear of those through four CSS custom
+properties, `--safe-top`, `--safe-right`, `--safe-bottom` and `--safe-left`
+(`src/app/(frontend)/globals.css`). Components use these, never
+`env(safe-area-inset-*)` directly.
+
+- **`data-edge-to-edge` on `<html>`** tells the page it is under the bars.
+  Without it (a browser, an installed PWA, a host that insets its WebView)
+  only `--safe-top` is non-zero, exactly as `env(safe-area-inset-top)`
+  reports it, so the browser layout is the one it always was. With it, all
+  four sides apply.
+- **`--native-safe-area-inset-<side>`** on `<html>`, in CSS pixels, is the
+  host's own measurement. Each `--safe-*` is the larger of it and `env()`.
+  WKWebView reports `env()` itself, so the iOS host sets only the attribute.
+  Android WebView reports `env()` from version 136 for a fullscreen WebView
+  and from 144 for any WebView ([Chromium's notes](https://chromium.googlesource.com/chromium/src/+/main/android_webview/docs/insets.md));
+  older ones report zero, so the Android host sets all four. Where both are
+  present they describe the same bars, and `max()` never adds them.
+- The host sets both at document start and again whenever the insets
+  change (rotation, a navigation-bar mode change, the keyboard), without a
+  reload. `native/src/bridge/safe-area.ts` builds the script.
+- **The keyboard** is the host's job on Android: under edge-to-edge,
+  `adjustResize` no longer shrinks the window, and WebView before 139 does not
+  shrink its viewport either. The Expo app ends the WebView above the
+  keyboard and reports a bottom inset of 0 while it is open.
 
 ## 2. Channel
 
@@ -159,6 +190,37 @@ and Android reports an altitude of `0` with a vertical accuracy of `0`
 `requestForegroundPermissionsAsync()` calls in flight: only the last one
 settles, and the page's first locate tap sends a watch and a single-fix
 request together.
+
+### Page ready
+
+| Page → host | Meaning |
+|---|---|
+| `{ type: "page/ready" }` | The page's first screen is drawn. On the map page that is after Mapbox's `load` (style and first tiles rendered) and the curated layers are added, or once the "map unavailable" screen is up; on a page with no map, once it has mounted. Sent once per document. No reply. |
+
+Unlike every other command it is sent to any shell, before any device action
+and whether or not the host info is compatible, so a host can hold its splash
+screen until the map is drawn instead of lifting it on the WebView's
+`onLoadEnd`, which fires over the page's grey "Loading map…" placeholder. A
+host that does so needs a timeout of its own: a load that fails sends nothing,
+and a page saved offline by an older site never learned to send it. The Expo
+app waits at most `SPLASH_TIMEOUT_MS`, and lifts the splash at once over its
+own error screen.
+
+### Haptics
+
+Only for a host claiming `haptics`.
+
+| Page → host | Meaning |
+|---|---|
+| `{ type: "haptics/play", effect }` | Play a short haptic. `effect` says why, and the host picks how it feels: `"selection"` (the rider tapped a route or trail, on the map or in the sidebar; never a deep link or a trail detected under a moving rider), `"success"` (a finished ride was saved), `"warning"` (GPS was lost mid-ride: once per loss of signal, or when a ride that had fixes ends because location stopped). No reply; a host drops an effect it does not know. |
+
+The Expo app plays `selection` as a light impact, `success` and `warning` as
+the matching notification feedback on iOS, and as `CONTEXT_CLICK`, `CONFIRM`
+and `REJECT` system haptic feedback on Android 11+; below Android 11, which
+lacks the last two, success and warning use the vibrator
+(`native/src/adapters/haptic-pattern.ts`). Haptics only play while the page
+is running: nothing buzzes for a signal lost while a ride records in the
+background.
 
 ### Keep awake
 
@@ -532,7 +594,8 @@ transport and each service against a fake transport.
   were granted when it started).
 - It does not send a hello/handshake. Validated injected metadata is the
   announcement; service selection happens on the first device action. The
-  `recording/sync` on load is a query that prompts for nothing.
+  `recording/sync` on load is a query that prompts for nothing, and
+  `page/ready` is a one-way notice that selects nothing.
 - It does not ask the host for anything offline. The site's own service
   worker answers from saved copies (`docs/guides/offline.md`); on iOS that
   needs the host's `WKAppBoundDomains` and `limitsNavigationsToAppBoundDomains`.

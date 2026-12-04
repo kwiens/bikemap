@@ -469,8 +469,10 @@ export function ElevationProfile() {
     return (
       <div
         className={cn(
-          'fixed bottom-[60px] z-600 pointer-events-auto',
-          sidebarOpen ? 'left-[296px] max-md:left-4' : 'left-4',
+          'fixed bottom-[calc(60px+var(--safe-bottom))] z-600 pointer-events-auto',
+          sidebarOpen
+            ? 'left-[calc(296px+var(--safe-left))] max-md:left-[calc(1rem+var(--safe-left))]'
+            : 'left-[calc(1rem+var(--safe-left))]',
         )}
       >
         <button
@@ -488,10 +490,12 @@ export function ElevationProfile() {
   return (
     <div
       className={cn(
-        'fixed bottom-4 right-4 max-h-[calc(100dvh-6rem)] overflow-y-auto overscroll-contain bg-white rounded-lg shadow-[0_2px_12px_rgba(0,0,0,0.15)] px-4 pt-2.5 pb-1.5 z-600 pointer-events-auto transition-all duration-300',
-        'max-md:left-2 max-md:right-2 max-md:bottom-[max(60px,env(safe-area-inset-bottom))] max-md:px-3 max-md:pt-2 max-md:pb-2',
-        sidebarOpen ? 'left-[296px] max-md:hidden' : 'left-4',
-        ridesPanelOpen && 'right-[296px]',
+        'fixed bottom-[calc(1rem+var(--safe-bottom))] right-[calc(1rem+var(--safe-right))] max-h-[calc(100dvh-6rem-var(--safe-bottom))] overflow-y-auto overscroll-contain bg-white rounded-lg shadow-[0_2px_12px_rgba(0,0,0,0.15)] px-4 pt-2.5 pb-1.5 z-600 pointer-events-auto transition-all duration-300',
+        'max-md:left-[calc(0.5rem+var(--safe-left))] max-md:right-[calc(0.5rem+var(--safe-right))] max-md:bottom-[max(60px,env(safe-area-inset-bottom),calc(60px+var(--safe-bottom)))] max-md:px-3 max-md:pt-2 max-md:pb-2',
+        sidebarOpen
+          ? 'left-[calc(296px+var(--safe-left))] max-md:hidden'
+          : 'left-[calc(1rem+var(--safe-left))]',
+        ridesPanelOpen && 'right-[calc(296px+var(--safe-right))]',
       )}
     >
       <div className="mb-1 flex items-center gap-1">

@@ -236,6 +236,35 @@ describe('createNativePlatform', () => {
       'geolocation/clearWatch',
     ]);
   });
+  it('plays haptics over the bridge only for a host that claims them', () => {
+    const bridge = fakeTransport();
+    const withHaptics = createNativePlatform(
+      { ...ALL, capabilities: { ...ALL.capabilities, haptics: true } },
+      bridge.transport,
+    );
+    withHaptics.haptics.play('selection');
+    expect(bridge.sent).toEqual([
+      { type: 'haptics/play', effect: 'selection' },
+    ]);
+
+    const older = fakeTransport();
+    const withoutHaptics = createNativePlatform(ALL, older.transport);
+    withoutHaptics.haptics.play('success');
+    expect(older.sent).toEqual([]);
+  });
+
+  it('loses a haptic quietly when the channel is gone', () => {
+    const platform = createNativePlatform(
+      { ...ALL, capabilities: { ...ALL.capabilities, haptics: true } },
+      {
+        send: () => {
+          throw new Error('The native bridge is unavailable.');
+        },
+        onEvent: () => () => {},
+      },
+    );
+    expect(() => platform.haptics.play('warning')).not.toThrow();
+  });
 });
 
 describe('native recording service', () => {

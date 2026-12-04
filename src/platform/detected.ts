@@ -104,6 +104,11 @@ export function createDetectedPlatform(): PlatformServices {
       exportFile: (...args) => select().share.exportFile(...args),
       shareLink: (...args) => select().share.shareLink(...args),
     },
+    // Not a device action either: a haptic prompts for nothing, so it must
+    // not commit the session to a backend before the host has announced.
+    haptics: {
+      play: (effect) => available().haptics.play(effect),
+    },
     // Asking the host what it has open is not a device action: it prompts
     // for nothing, and must run on load so a ride the host kept recording
     // while the page was gone is picked up again — after waiting for a host
