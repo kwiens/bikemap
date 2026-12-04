@@ -3,6 +3,7 @@ import {
   MIN_ANDROID_WEBVIEW_CHROME,
   checkWebViewEngine,
   chromeMajorVersion,
+  playStoreUrls,
 } from './webview-engine';
 
 // Real user agents: an Android System WebView carries `; wv` and a Chrome
@@ -49,6 +50,29 @@ describe('checkWebViewEngine', () => {
     });
   });
 
+  it.each([24, 26, 28])(
+    'sends Android API %i to Chrome, which provides its WebView',
+    (api) => {
+      expect(
+        checkWebViewEngine({
+          os: 'android',
+          osVersion: api,
+          userAgent: ANDROID_WEBVIEW(90),
+        }),
+      ).toMatchObject({ isSupported: false, component: 'android-chrome' });
+    },
+  );
+
+  it('sends Android 10 (API 29) and later to Android System WebView', () => {
+    expect(
+      checkWebViewEngine({
+        os: 'android',
+        osVersion: 29,
+        userAgent: ANDROID_WEBVIEW(90),
+      }),
+    ).toMatchObject({ component: 'android-webview' });
+  });
+
   it('decides iOS by the OS version, not the user agent', () => {
     expect(
       checkWebViewEngine({ os: 'ios', osVersion: '16.3.1', userAgent: '' }),
@@ -79,5 +103,17 @@ describe('checkWebViewEngine', () => {
     expect(
       checkWebViewEngine({ os: 'web', osVersion: '', userAgent: '' }),
     ).toEqual({ isSupported: true });
+  });
+});
+
+describe('playStoreUrls', () => {
+  it('opens the package the rider has to update', () => {
+    expect(playStoreUrls('android-chrome')).toEqual([
+      'market://details?id=com.android.chrome',
+      'https://play.google.com/store/apps/details?id=com.android.chrome',
+    ]);
+    expect(playStoreUrls('android-webview')[0]).toBe(
+      'market://details?id=com.google.android.webview',
+    );
   });
 });

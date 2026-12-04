@@ -103,10 +103,12 @@ Android SDK). Native builds happen on EAS; see README "Building".
 - **The engine minimums follow the site's browser targets.**
   `MIN_ANDROID_WEBVIEW_CHROME` and `MIN_IOS_VERSION` in
   `src/webview-engine.ts` mirror the web app's build targets (Next's
-  default, Chrome 111 / Safari 16.4). If the site adds a `browserslist` or
-  Next changes its default, change them together. On Android the System
-  WebView's own version decides, never the Android version: it updates
-  through the Play Store independently of the OS.
+  default, Chrome 111 / Safari 16.4); `src/config/native-webview-engine.test.ts`
+  at the root fails when they drift. On Android the WebView's own version
+  decides, never the Android version: it updates through the Play Store
+  independently of the OS. On Android 7–9 that WebView is Chrome itself
+  (when installed and enabled), so the screen sends those riders to Chrome,
+  not Android System WebView.
 - **Nothing here has run on a device** unless README "First time on a
   device" has been worked through. Say what was and was not verified.
 - **Keep `limitsNavigationsToAppBoundDomains` and `WKAppBoundDomains`

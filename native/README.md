@@ -361,8 +361,9 @@ Check these first, in a preview build with the page open in `chrome://inspect`
   the map with an explanation, "Open the Play Store" on Android, and
   "Continue anyway". Check it on an emulator image with an old WebView (or
   with the minimum raised temporarily): the screen appears once, the store
-  button opens Android System WebView's listing, and "Continue anyway"
-  leaves the map usable.
+  button opens Android System WebView's listing on Android 10 and later and
+  Chrome's on Android 7–9 (where Chrome is the WebView), and "Continue
+  anyway" leaves the map usable.
 - **Saved rides move into the app.** Install a build without `rides` (or use
   the browser site's data in the same WebView), save a ride, then install
   this build: the ride list shows it, and `Documents/rides` (download the

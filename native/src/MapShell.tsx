@@ -38,7 +38,8 @@ import { isCancelledLoad, isOfflineError } from './network-errors';
 import { appVariant, appVersion } from './runtime';
 import { isSiteUrl, site, sitePageForLink } from './site';
 import {
-  ANDROID_WEBVIEW_STORE_URLS,
+  playStoreUrls,
+  type AndroidEngineComponent,
   checkWebViewEngine,
   type EngineCheck,
 } from './webview-engine';
@@ -318,6 +319,12 @@ export function MapShell() {
     webViewRef.current?.reload();
   }, []);
 
+  // What the Play Store button opens; iOS updates come from Settings.
+  const storeComponent =
+    staleEngine && staleEngine.component !== 'ios'
+      ? staleEngine.component
+      : null;
+
   return (
     <View
       style={[
@@ -396,18 +403,14 @@ export function MapShell() {
         {staleEngine && !failure && (
           <View style={styles.cover}>
             <Text style={styles.errorTitle}>
-              {staleEngine.component === 'android-webview'
-                ? 'Update Android System WebView'
-                : 'This map needs a newer iOS'}
+              {STALE_ENGINE_TITLES[staleEngine.component]}
             </Text>
             <Text style={styles.errorBody}>
-              {staleEngine.component === 'android-webview'
-                ? `The map needs Android System WebView ${staleEngine.required} or later, and this phone has ${staleEngine.current}. Update it in the Play Store, then reopen ${site.name}.`
-                : `The map needs iOS ${staleEngine.required} or later, and this device has iOS ${staleEngine.current}. You can update in Settings › General › Software Update.`}
+              {staleEngineMessage(staleEngine)}
             </Text>
-            {staleEngine.component === 'android-webview' && (
+            {storeComponent && (
               <Pressable
-                onPress={openWebViewStoreListing}
+                onPress={() => openPlayStoreListing(storeComponent)}
                 style={styles.retryButton}
                 accessibilityRole="button"
               >
@@ -451,9 +454,26 @@ export function MapShell() {
 
 type StaleEngine = Extract<EngineCheck, { isSupported: false }>;
 
+const STALE_ENGINE_TITLES: Record<StaleEngine['component'], string> = {
+  'android-chrome': 'Update Chrome',
+  'android-webview': 'Update Android System WebView',
+  ios: 'This map needs a newer iOS',
+};
+
+function staleEngineMessage({ component, current, required }: StaleEngine) {
+  switch (component) {
+    case 'android-chrome':
+      return `On this version of Android the map runs on Chrome, which needs to be version ${required} or later; this phone has ${current}. Update Chrome in the Play Store, then reopen ${site.name}. (If Chrome is turned off, update Android System WebView instead.)`;
+    case 'android-webview':
+      return `The map needs Android System WebView ${required} or later, and this phone has ${current}. Update it in the Play Store, then reopen ${site.name}.`;
+    case 'ios':
+      return `The map needs iOS ${required} or later, and this device has iOS ${current}. You can update in Settings › General › Software Update.`;
+  }
+}
+
 /** The Play Store app if it is there, its web page otherwise. */
-function openWebViewStoreListing(): void {
-  const [appUrl, webUrl] = ANDROID_WEBVIEW_STORE_URLS;
+function openPlayStoreListing(component: AndroidEngineComponent): void {
+  const [appUrl, webUrl] = playStoreUrls(component);
   void Linking.openURL(appUrl).catch(() =>
     Linking.openURL(webUrl).catch(() => {}),
   );

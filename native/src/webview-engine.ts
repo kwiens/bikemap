@@ -20,18 +20,27 @@ export const MIN_ANDROID_WEBVIEW_CHROME = 111;
 /** Safari 16.4, which ships with iOS 16.4. */
 export const MIN_IOS_VERSION: readonly [number, number] = [16, 4];
 
-/** The Play Store listing of Android System WebView. */
-export const ANDROID_WEBVIEW_STORE_URLS = [
-  'market://details?id=com.google.android.webview',
-  'https://play.google.com/store/apps/details?id=com.google.android.webview',
-] as const;
+/**
+ * Android 7–9 (API 24–28) use Chrome itself as the WebView whenever it is
+ * installed and enabled, leaving Android System WebView unused. Updating
+ * the wrong one changes nothing, so those versions are sent to Chrome.
+ */
+const LAST_CHROME_PROVIDER_API = 28;
+
+/** What the rider updates on Android, and its Play Store package. */
+export const ANDROID_ENGINE_PACKAGES = {
+  'android-webview': 'com.google.android.webview',
+  'android-chrome': 'com.android.chrome',
+} as const;
+
+export type AndroidEngineComponent = keyof typeof ANDROID_ENGINE_PACKAGES;
 
 export type EngineCheck =
   | { isSupported: true }
   | {
       isSupported: false;
       /** What the rider has to update. */
-      component: 'android-webview' | 'ios';
+      component: AndroidEngineComponent | 'ios';
       current: string;
       required: string;
     };
@@ -59,9 +68,13 @@ export function checkWebViewEngine({
     if (chrome === null || chrome >= MIN_ANDROID_WEBVIEW_CHROME) {
       return { isSupported: true };
     }
+    const api = Number(osVersion);
     return {
       isSupported: false,
-      component: 'android-webview',
+      component:
+        Number.isFinite(api) && api <= LAST_CHROME_PROVIDER_API
+          ? 'android-chrome'
+          : 'android-webview',
       current: String(chrome),
       required: String(MIN_ANDROID_WEBVIEW_CHROME),
     };
@@ -79,6 +92,17 @@ export function checkWebViewEngine({
     };
   }
   return { isSupported: true };
+}
+
+/** The Play Store app's link first, its web page as the fallback. */
+export function playStoreUrls(
+  component: AndroidEngineComponent,
+): [appUrl: string, webUrl: string] {
+  const id = ANDROID_ENGINE_PACKAGES[component];
+  return [
+    `market://details?id=${id}`,
+    `https://play.google.com/store/apps/details?id=${id}`,
+  ];
 }
 
 /** `Chrome/120.0.6099.230` → 120. Null without a Chrome token. */
