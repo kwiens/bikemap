@@ -182,13 +182,13 @@ resolves no `mapbox://` URL and needs no token (removed in 2.0).
 | Glyphs `mapbox://fonts/...`; our POI label font `DIN Offc Pro Medium` | Noto Sans PBFs from `protomaps/basemaps-assets`, copied to `public/basemap/fonts/`. The worker's public-file rule saves them. Prefetch the Latin ranges for each font stack the style uses (0–255, 256–511, 8192–8447) on the save step, so labels don't drop offline. The POI layer's `text-font` becomes `Noto Sans Medium`. |
 | Sprite `mapbox://sprites/swuller/...` and Maki names `parking`, `information` in `OSM_POI_ICON_EXPRESSION` | The Protomaps v4 sprite, copied to `public/basemap/sprites/`. **It has no parking or information icon** (53 icons; checked live). Add the two Maki SVGs (CC0) with `map.addImage` at load. |
 | Forward geocoder (`geocodeAddress`, Mapbox Geocoding v5) | **Delete it.** It is only a fallback for a `center-location` with an address and no coordinates. Attractions require latitude and longitude in Payload, and every static resource in both cities has them. No runtime geocoder is needed, online or off. If one ever is: Mapbox's terms allow address results on a non-Mapbox map (§2.7.2) but not POI results (§2.7.5). Nominatim forbids client-side autocomplete and caps at 1 req/s. Photon's public instance is fair-use. |
-| Live DEM for the OSM elevation pane (`provider.dem`, Mapbox Terrain-RGB) | Mapterhorn: `https://tiles.mapterhorn.com/{z}/{x}/{y}.webp`, `encoding: 'terrarium'`, 512 px. Commercial use and offline caching are allowed (mapterhorn.com/faq). **Caveat already in `map-provider.ts`:** the pane's headline numbers come from precomputed files measured on `trailMeasurementDem`. A city whose live DEM differs needs those files regenerated, or the chart and headline describe different terrain. |
+| Live DEM for the OSM elevation pane (`provider.dem`, Mapbox Terrain-RGB) | **Stays on Mapbox Terrain-RGB until step 9, for every city.** The pane's headline numbers come from `public/data/osm-elevation/`, measured on `trailMeasurementDem` (the `map-provider.ts` caveat). Those files are per US state, not per city, and `scripts/osm_trail_elevation.py` hard-codes the Terrain-RGB URL, so there is no per-city regeneration to do. In step 9 the pane moves to Mapterhorn (`https://tiles.mapterhorn.com/{z}/{x}/{y}.webp`, `encoding: 'terrarium'`, `tileSize: 512`, **`maxzoom: 13`**) with everything else. Its 512 px z13 matches the resolution of today's 256 px z14, and z13 covers both cities in full. Mapterhorn's z14 is partial around Bend, and `loadTerrainTile` turns a 404 into a `null` tile, so the pane would chart gaps. Commercial use and offline caching are allowed (mapterhorn.com/faq). |
 | Ride elevation correction (`dem.ts` + `public/terrain/13`, Terrain-RGB, Chattanooga only) | Read the city's Mapterhorn z0–12 extract through the same chunked source (`getZxy`) and decode Terrarium. That gives Bend offline correction for the first time. Flag for the owner: those checked-in tiles were cut from Mapbox Terrain-RGB, and Product Terms §1.9 bars storing Licensed Map Content outside the allowed caching (§2.8.1: same device, 30 days). Replacing them retires that question. |
 | `trailMeasurementDem` (server, global, Python scripts) | **Unchanged by this plan.** Moving it changes every trail's numbers. It is its own step with a full re-measure (de-mapbox.md phase 3). |
 | Hillshade (comes with Standard today) | Optional `raster-dem` + `hillshade` layer on the same Mapterhorn extract, so it also works offline. |
 | `mapbox-gl` imported in 20 files; `mapboxgl.accessToken` in 3 | One module, `src/lib/map-gl.ts`, exports the library for the city's provider kind via dynamic import. Code is typed against MapLibre's types. The overlap with Mapbox's is near-total for our surface (`Map`, `Marker`, `Popup`, `LngLatBounds`, sources, layers, expressions). The admin editors stay on Mapbox (satellite basemap; web only). |
 | `.mapboxgl-*` selectors (5 in `map.css`, 3 in `globals.css`) | Duplicate each as `.maplibregl-*` while both libraries are live. |
-| CSP `connect-src` for Mapbox | Per city: the R2 host and `tiles.mapterhorn.com`. |
+| CSP `connect-src` for Mapbox | Per city: the R2 host, which serves the basemap and terrain extracts. `api.mapbox.com` stays for the pane's DEM until step 9, then gives way to `tiles.mapterhorn.com`. |
 
 ## Offline: how the extract is stored
 
@@ -254,8 +254,10 @@ protocol.add(new PMTiles(new OfflineExtractSource(url)))
 - **The cache name must not start with `bikemap-`.** The worker deletes
   every `bikemap-*` cache it doesn't own on activate (`sw.js` activate
   handler). Neither city prefix does.
-- **Worker change:** `ruleFor` returns `null` for `*.pmtiles`, which covers
-  a same-origin dev copy. Glyphs and sprite live in `public/` and use the
+- **Worker change:** the first check in `ruleFor`, before any path rule,
+  returns `null` for `*.pmtiles`. Placed later, a dev copy under
+  `public/data/` would match the `/data/` rule (network first, saved by
+  `saveUrls` as a whole file) and break in the same way. Glyphs and sprite live in `public/` and use the
   existing rule.
 - **When to save:**
   - **Web:** automatically after the first map `idle` when
@@ -292,8 +294,9 @@ protocol.add(new PMTiles(new OfflineExtractSource(url)))
 | iOS Safari tab / Home Screen app | Safari: 60% (80% total). Home Screen: browser quotas | Not verified for Safari or Home Screen apps | **Safari tabs lose all script storage after 7 days without a visit (ITP).** Home Screen apps are exempt from that cap. Offline then degrades to today's grey map. |
 | Android, Expo app (WebView) and Chrome | 60% of the volume (75% of an 80% pool; Chromium `quota_settings.cc`) | **WebView: always false** (`aw_permission_manager.cc:417-421`). Chrome: heuristic. | Best-effort. LRU eviction only when the pool or disk reserves are crossed. |
 
-A 25–50 MB extract plus ~15 MB of terrain fits every quota above by orders
-of magnitude. The only realistic losses are iOS Safari's 7-day rule and
+A 10–50 MB extract plus 9–78 MB of z0–12 terrain fits every quota above by
+orders of magnitude. The low ends are Bend core, the high ends Bend's full
+trail bbox; Chattanooga is 25 + 15 MB. The only realistic losses are iOS Safari's 7-day rule and
 Android eviction when the phone is nearly full. Both fall back to today's
 behaviour (grey background, our trails drawn) and re-save on the next
 online launch.
@@ -328,10 +331,10 @@ L ≈ a week or more.
 | 3 | **Extract pipeline.** `scripts/basemap-extract.sh` (bbox or `--region` per city), R2 bucket with CORS, the monthly workflow that opens a bump PR. First extracts for both cities. | S | None |
 | 4 | **MapLibre renderer.** The generated and tuned style, self-hosted glyphs and sprite, the Maki images, the `pmtiles` protocol, attribution. Behind `kind: 'maplibre'`, turned on by setting `NEXT_PUBLIC_MAPLIBRE_CITIES` in the Development and Preview environments only. It is one literal variable because Next inlines only literal `process.env.NEXT_PUBLIC_*` reads. Our layers already attach at runtime and port unchanged. Includes the visual pass on both cities. | L | Preview only |
 | 5 | **Offline extract.** `OfflineExtractSource`, the save and update flow, the sidebar control, the `persist()` call, the worker's `.pmtiles` exclusion. Tests: chunk math, partial-download refusal, update swap, a Vitest `caches` fake, and the existing worker suite. | M | Preview: map offline |
-| 6 | **Terrain.** Mapterhorn as `provider.dem` for MapLibre cities, a terrain extract in the same pipeline, `dem.ts` reading it (Bend gains offline correction), optional hillshade. Regenerate `public/data/osm-elevation/` for a city whose DEM changes, or keep that city's pane on the Mapbox DEM until step 9. | M | Hillshade; Bend ride correction |
+| 6 | **Terrain.** A Mapterhorn z0–12 extract per city in the same pipeline, `dem.ts` reading it (Bend gains offline correction), and an optional hillshade layer on it. `provider.dem`, which drives the OSM elevation pane, stays on Mapbox Terrain-RGB (step 9). | M | Hillshade; Bend ride correction |
 | 7 | **Switch Bend in production:** add `bend` to `NEXT_PUBLIC_MAPLIBRE_CITIES` for Production and redeploy. Its routes and trails are runtime sources already, and it has no Studio-baked routes. Watch the console and a week of use. | S | Bend basemap restyled, offline |
 | 8 | **Import Chattanooga's remaining `studio` routes** into Payload geometry (`pnpm db:import:chattanooga-routes` imports the verified route shapefile), then switch Chattanooga. Remove `public/terrain/13` once `dem.ts` reads the extract. | M | Chattanooga likewise |
-| 9 | **Later, separate:** move `trailMeasurementDem` to Mapterhorn with a full re-measure, which also regenerates `public/data/osm-elevation/` so the pane's headline and chart share a DEM. Then end the bridge: remove the `kind: 'mapbox'` branch, `loadOptimizedMapStyle`/`removeStyleData`, `src/data/mapbox-style.ts`, the duplicated `.mapboxgl-*` selectors, the Mapbox CSP hosts, `NEXT_PUBLIC_MAPLIBRE_CITIES`, and `mapbox-gl` from the public bundle. The admin editors keep Mapbox for satellite imagery until there is an open alternative. | M | Trail numbers shift slightly |
+| 9 | **Later, separate:** give `scripts/osm_trail_elevation.py` (and the other two Python scripts) a DEM option: URL, encoding and tile size, read from one shared definition. Then move `trailMeasurementDem` and every city's `provider.dem` to Mapterhorn (`maxzoom: 13` at 512 px) together. Re-measure every trail and regenerate the per-state `public/data/osm-elevation/` files, so the pane's headline and chart share a DEM. Then end the bridge: remove the `kind: 'mapbox'` branch, `loadOptimizedMapStyle`/`removeStyleData`, `src/data/mapbox-style.ts`, the duplicated `.mapboxgl-*` selectors, the Mapbox CSP hosts, `NEXT_PUBLIC_MAPLIBRE_CITIES`, and `mapbox-gl` from the public bundle. The admin editors keep Mapbox for satellite imagery until there is an open alternative. | M | Trail numbers shift slightly |
 
 Steps 1, 3 and 6's pipeline part can run in parallel with step 2. Step 4 is
 where the time goes; most of it is the style.
