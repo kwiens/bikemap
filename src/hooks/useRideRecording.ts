@@ -14,6 +14,11 @@ import type {
   Unsubscribe,
 } from '@/platform/types';
 import {
+  AUTO_PAUSE_FIX_COUNT,
+  AUTO_PAUSE_SPEED_MPS,
+  SEGMENT_GAP_MS,
+} from '@/platform/ride-totals';
+import {
   computeBounds,
   computeDistance,
   computeElevation,
@@ -34,10 +39,13 @@ import {
 
 type NotifyCallback = (message: string) => void;
 
-// If no GPS point arrives for this long, the app was likely backgrounded
-const BACKGROUND_GAP_THRESHOLD_MS = 15_000;
-const AUTO_PAUSE_SPEED = 0.5; // m/s (~1.1 mph)
-const AUTO_PAUSE_COUNT = 3; // consecutive low-speed readings
+// Shared with the Expo app, which folds the same rules into lock-screen
+// time and distance (`addFix` in src/platform/ride-totals.ts).
+// `useRideRecording.parity.test.ts` holds the two to the same numbers.
+// If no GPS point arrives for this long, the app was likely backgrounded.
+const BACKGROUND_GAP_THRESHOLD_MS = SEGMENT_GAP_MS;
+const AUTO_PAUSE_SPEED = AUTO_PAUSE_SPEED_MPS;
+const AUTO_PAUSE_COUNT = AUTO_PAUSE_FIX_COUNT;
 const CHECKPOINT_INTERVAL_MS = 10_000;
 
 async function tryDemCorrection(points: StoredRidePoint[]) {

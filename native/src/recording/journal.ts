@@ -15,6 +15,14 @@ import type {
   RecordingSnapshot,
   RecordingStatus,
 } from '@bikemap/platform/types';
+import {
+  addFix,
+  EMPTY_TOTALS,
+  rideProgress,
+  type RideProgress,
+  type RideTotals,
+} from '@bikemap/platform/ride-totals';
+import { parseRideTotals } from './totals-file';
 
 export interface StoredFix {
   seq: number;
@@ -30,6 +38,10 @@ interface JournalState {
   ackedSeq: number;
   pauses: RecordingPause[];
   isTruncated: boolean;
+  /** Time and distance through `totals.throughSeq`, for the lock screen.
+   *  Written whenever the state is, never on its own: on load the fixes
+   *  after it are folded in again, so it need not keep up with the log. */
+  totals: RideTotals;
 }
 
 /**
@@ -79,6 +91,10 @@ export interface RideJournal {
    *  only if that is the open recording. */
   close(recordingId?: string): void;
   onAppend(listener: (stored: readonly StoredFix[]) => void): Unsubscribe;
+  /** Riding time and distance at `now`, counted from every fix stored since
+   *  the start (acknowledged ones included). Null unless recording or
+   *  paused. */
+  progress(now: number): RideProgress | null;
 }
 
 /**
@@ -126,6 +142,16 @@ export function createRideJournal(
       lastSeq = stored.seq;
       lastTimestamp = Math.max(lastTimestamp, stored.fix.timestamp);
       unacked.push(stored);
+    }
+    // Fixes stored since the totals were last written (`addFix` skips the
+    // ones already in them).
+    fold(unacked);
+  }
+
+  function fold(stored: readonly StoredFix[]): void {
+    if (!state) return;
+    for (const { seq, fix } of stored) {
+      state.totals = addFix(state.totals, seq, fix, state.pauses);
     }
   }
 
@@ -182,6 +208,7 @@ export function createRideJournal(
         ackedSeq: 0,
         pauses: [],
         isTruncated: false,
+        totals: EMPTY_TOTALS,
       };
       reset();
       saveState();
@@ -238,6 +265,7 @@ export function createRideJournal(
       // On disk before anyone hears about them.
       storage.appendFixLines(stored.map(encodeLine));
       unacked.push(...stored);
+      fold(stored);
       for (const listener of [...listeners]) listener(stored);
       return stored;
     },
@@ -280,6 +308,19 @@ export function createRideJournal(
       return () => {
         listeners.delete(listener);
       };
+    },
+
+    progress(now) {
+      if (!state || state.status === 'interrupted') return null;
+      return rideProgress(
+        state.totals,
+        {
+          status: state.status,
+          startedAt: state.startedAt,
+          pauses: state.pauses,
+        },
+        now,
+      );
     },
   };
 }
@@ -404,5 +445,9 @@ function parseState(json: string | null): JournalState | null {
     ackedSeq: v.ackedSeq,
     pauses,
     isTruncated: v.isTruncated,
+    // Missing (a journal from before totals) or unreadable: count again
+    // from the fixes still stored. Acknowledged ones are gone, so the
+    // distance restarts low; the ride itself is unaffected.
+    totals: parseRideTotals(v.totals) ?? EMPTY_TOTALS,
   };
 }

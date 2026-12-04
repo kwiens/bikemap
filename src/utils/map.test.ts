@@ -19,6 +19,8 @@ import {
   detectTrailAtPoint,
   toLngLatBounds,
   loadCuratedGeojson,
+  refreshMapContent,
+  BIKE_ROUTE_SOURCE_ID,
   TRAIL_LAYERS,
   BIKE_ROUTE_LAYER_ID,
   BIKE_ROUTE_CASING_LAYER_ID,
@@ -40,6 +42,7 @@ import {
 } from '@/data/osm-trails';
 import type { BikeRoute, MountainBikeTrail } from '@/data/geo_data';
 import { MTN_BIKE_LAYER_ID } from '@/data/geo_data';
+import { MTN_BIKE_SOURCE_ID } from '@/data/mountain-bike-trails';
 import {
   STYLE_OWNED_ROUTE_LAYER_IDS,
   STYLE_OWNED_ROUTE_TILESET_IDS,
@@ -995,6 +998,99 @@ describe('TRAIL_LAYERS', () => {
 // the static file the database was seeded from. Without the fallback, a 503 or
 // an unseeded database draws no lines while the sidebar still lists every
 // trail — so clicking one zooms to blank basemap.
+describe('refreshMapContent', () => {
+  const route = (id: string) => ({
+    type: 'Feature' as const,
+    properties: { id },
+    geometry: {
+      type: 'LineString' as const,
+      coordinates: [
+        [-85.3, 35.0],
+        [-85.31, 35.01],
+      ],
+    },
+  });
+  const ROUTES_URL = '/api/map/routes?city=chattanooga';
+
+  function mapWithSources(sourceIds: string[]) {
+    const setData = new Map(sourceIds.map((id) => [id, vi.fn()]));
+    const map = {
+      getSource: vi.fn((id: string) =>
+        setData.has(id) ? { setData: setData.get(id) } : undefined,
+      ),
+    } as unknown as mapboxgl.Map;
+    return { map, setData };
+  }
+
+  function answer(body: unknown) {
+    return new Response(JSON.stringify(body), {
+      headers: { 'Content-Type': 'application/json' },
+    });
+  }
+
+  it('swaps fresh trails and routes into the sources the map has', async () => {
+    const previousFetch = global.fetch;
+    global.fetch = vi.fn(async (url: string) =>
+      url === ROUTES_URL
+        ? answer({
+            type: 'FeatureCollection',
+            features: [route('riverwalk'), route('retired')],
+          })
+        : answer({ type: 'FeatureCollection', features: [route('a-trail')] }),
+    ) as unknown as typeof fetch;
+    const { map, setData } = mapWithSources([
+      MTN_BIKE_SOURCE_ID,
+      BIKE_ROUTE_SOURCE_ID,
+    ]);
+
+    try {
+      await refreshMapContent(map, ROUTES_URL, [
+        { id: 'riverwalk' } as BikeRoute,
+      ]);
+    } finally {
+      global.fetch = previousFetch;
+    }
+
+    expect(setData.get(MTN_BIKE_SOURCE_ID)).toHaveBeenCalledOnce();
+    // Only the routes the map draws from this source.
+    expect(setData.get(BIKE_ROUTE_SOURCE_ID)).toHaveBeenCalledExactlyOnceWith({
+      type: 'FeatureCollection',
+      features: [route('riverwalk')],
+    });
+  });
+
+  it('leaves the map alone when it has no such sources', async () => {
+    const previousFetch = global.fetch;
+    global.fetch = vi.fn() as unknown as typeof fetch;
+    const { map } = mapWithSources([]);
+
+    try {
+      await refreshMapContent(map, ROUTES_URL, []);
+      expect(global.fetch).not.toHaveBeenCalled();
+    } finally {
+      global.fetch = previousFetch;
+    }
+  });
+
+  it('keeps the current routes when the answer has none of them', async () => {
+    const previousFetch = global.fetch;
+    global.fetch = vi.fn(async () =>
+      answer({ type: 'FeatureCollection', features: [route('other')] }),
+    ) as unknown as typeof fetch;
+    const { map, setData } = mapWithSources([BIKE_ROUTE_SOURCE_ID]);
+
+    try {
+      await refreshMapContent(map, ROUTES_URL, [
+        { id: 'riverwalk' } as BikeRoute,
+      ]);
+    } finally {
+      global.fetch = previousFetch;
+    }
+
+    expect(setData.get(BIKE_ROUTE_SOURCE_ID)).not.toHaveBeenCalled();
+  });
+});
+
 describe('loadCuratedGeojson', () => {
   const API = '/api/map/trails?city=bend';
   const STATIC = '/data/bend/trails.geojson';

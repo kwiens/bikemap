@@ -2,9 +2,11 @@
 
 import { act, cleanup, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { SAVED_AT_HEADER, noteContentResponse } from '@/utils/offline-copies';
 import { OfflineBanner } from './OfflineBanner';
 
 const HOUR_MS = 60 * 60 * 1000;
+const TRAILS = '/api/map/trails?city=chattanooga';
 
 let isOnline = true;
 
@@ -14,6 +16,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  act(() => noteContentResponse(TRAILS, new Response('{}')));
   cleanup();
   vi.restoreAllMocks();
   vi.useRealTimers();
@@ -66,6 +69,27 @@ describe('OfflineBanner', () => {
       window.dispatchEvent(new Event('online'));
     });
 
+    expect(screen.queryByRole('status')).toBeNull();
+  });
+
+  it('calls out a weak signal when the map drew saved copies while online', () => {
+    vi.useFakeTimers({ toFake: ['Date', 'setInterval'] });
+    render(<OfflineBanner contentReadAtMs={Date.now()} />);
+
+    act(() =>
+      noteContentResponse(
+        TRAILS,
+        new Response('{}', {
+          headers: { [SAVED_AT_HEADER]: String(Date.now() - 2 * 24 * HOUR_MS) },
+        }),
+      ),
+    );
+
+    expect(screen.getByRole('status').textContent).toBe(
+      'Weak signal. Trails and routes saved 2 days ago.',
+    );
+
+    act(() => noteContentResponse(TRAILS, new Response('{}')));
     expect(screen.queryByRole('status')).toBeNull();
   });
 
