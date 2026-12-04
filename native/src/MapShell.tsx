@@ -31,11 +31,20 @@ import { expoKeepAwake } from './adapters/keep-awake';
 import { expoLocation } from './adapters/location';
 import { rideStore } from './adapters/ride-files';
 import { expoShare } from './adapters/share';
-import { documentStartScript, isDocumentStart } from './bridge/document-start';
+import {
+  documentStartScript,
+  readDocumentStart,
+} from './bridge/document-start';
 import { HOST_INFO, createBridgeHost, type BridgeHost } from './bridge/host';
 import { isCancelledLoad, isOfflineError } from './network-errors';
 import { appVariant, appVersion } from './runtime';
 import { isSiteUrl, site, sitePageForLink } from './site';
+import {
+  playStoreUrls,
+  type AndroidEngineComponent,
+  checkWebViewEngine,
+  type EngineCheck,
+} from './webview-engine';
 
 // How the page learns it is inside the app and what the app provides
 // (docs/guides/native-shell.md §1). An injected object rather than an early
@@ -68,6 +77,14 @@ function initialPageUrl(): string {
  *  saved offline before it learned to say so, must not look like a frozen
  *  app. */
 const SPLASH_TIMEOUT_MS = 8000;
+
+/**
+ * The loading cover goes once the page has loaded, or after this long
+ * regardless: a load that never reports finishing (a stalled subresource on
+ * a weak signal) must not leave the spinner over a page that works. The
+ * iFixit app learned the same and uses 10 s.
+ */
+const LOADING_COVER_TIMEOUT_MS = 15_000;
 
 type Failure = 'offline' | 'error';
 
@@ -108,6 +125,10 @@ export function MapShell() {
   const [isWebProcessDead, setIsWebProcessDead] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
   const [failure, setFailure] = useState<Failure | null>(null);
+  // A WebView engine older than the site supports (webview-engine.ts). The
+  // engine cannot change while the app runs, so it is checked once.
+  const [staleEngine, setStaleEngine] = useState<StaleEngine | null>(null);
+  const hasCheckedEngineRef = useRef(false);
 
   useEffect(() => {
     const host = createBridgeHost({
@@ -153,11 +174,21 @@ export function MapShell() {
     return () => clearTimeout(timer);
   }, []);
 
-  // A failed load never sends `page/ready`; the error screen is what the
-  // rider needs to see.
+  // A failed load never sends `page/ready`, and a page on an engine too old
+  // for the site may never get that far: the error or update screen is what
+  // the rider needs to see.
   useEffect(() => {
-    if (failure) hideSplash();
-  }, [failure]);
+    if (failure || staleEngine) hideSplash();
+  }, [failure, staleEngine]);
+
+  useEffect(() => {
+    if (!isLoading) return;
+    const timer = setTimeout(
+      () => setIsLoading(false),
+      LOADING_COVER_TIMEOUT_MS,
+    );
+    return () => clearTimeout(timer);
+  }, [isLoading]);
 
   // Links the OS hands us while running (the app's own scheme, or the site's
   // https links once universal links are configured) open as pages of the
@@ -238,8 +269,21 @@ export function MapShell() {
     // A new document, whatever it is: the previous page's GPS watch and
     // screen hold have no owner any more. (Not `onLoadStart`, which also
     // fires for history changes inside one document; see document-start.ts.)
-    if (isDocumentStart(data)) {
+    const documentStart = readDocumentStart(data);
+    if (documentStart) {
       hostRef.current?.pageReloaded();
+      if (!hasCheckedEngineRef.current) {
+        hasCheckedEngineRef.current = true;
+        const check = checkWebViewEngine({
+          os: Platform.OS,
+          osVersion: Platform.Version,
+          userAgent: documentStart.userAgent,
+        });
+        if (!check.isSupported) {
+          console.warn('[webview] engine older than the site supports', check);
+          setStaleEngine(check);
+        }
+      }
       return;
     }
     // Commands are accepted only from our own pages: the bridge hands out
@@ -301,6 +345,12 @@ export function MapShell() {
     setIsLoading(true);
     webViewRef.current?.reload();
   }, []);
+
+  // What the Play Store button opens; iOS updates come from Settings.
+  const storeComponent =
+    staleEngine && staleEngine.component !== 'ios'
+      ? staleEngine.component
+      : null;
 
   return (
     <View
@@ -377,6 +427,32 @@ export function MapShell() {
             <ActivityIndicator size="large" color="#1f2937" />
           </View>
         )}
+        {staleEngine && !failure && (
+          <View style={styles.cover}>
+            <Text style={styles.errorTitle}>
+              {STALE_ENGINE_TITLES[staleEngine.component]}
+            </Text>
+            <Text style={styles.errorBody}>
+              {staleEngineMessage(staleEngine)}
+            </Text>
+            {storeComponent && (
+              <Pressable
+                onPress={() => openPlayStoreListing(storeComponent)}
+                style={styles.retryButton}
+                accessibilityRole="button"
+              >
+                <Text style={styles.retryLabel}>Open the Play Store</Text>
+              </Pressable>
+            )}
+            <Pressable
+              onPress={() => setStaleEngine(null)}
+              style={styles.secondaryButton}
+              accessibilityRole="button"
+            >
+              <Text style={styles.secondaryLabel}>Continue anyway</Text>
+            </Pressable>
+          </View>
+        )}
         {failure && (
           <View style={styles.cover}>
             <Text style={styles.errorTitle}>
@@ -400,6 +476,33 @@ export function MapShell() {
         )}
       </View>
     </View>
+  );
+}
+
+type StaleEngine = Extract<EngineCheck, { isSupported: false }>;
+
+const STALE_ENGINE_TITLES: Record<StaleEngine['component'], string> = {
+  'android-chrome': 'Update Chrome',
+  'android-webview': 'Update Android System WebView',
+  ios: 'This map needs a newer iOS',
+};
+
+function staleEngineMessage({ component, current, required }: StaleEngine) {
+  switch (component) {
+    case 'android-chrome':
+      return `On this version of Android the map runs on Chrome, which needs to be version ${required} or later; this phone has ${current}. Update Chrome in the Play Store, then reopen ${site.name}. (If Chrome is turned off, update Android System WebView instead.)`;
+    case 'android-webview':
+      return `The map needs Android System WebView ${required} or later, and this phone has ${current}. Update it in the Play Store, then reopen ${site.name}.`;
+    case 'ios':
+      return `The map needs iOS ${required} or later, and this device has iOS ${current}. You can update in Settings › General › Software Update.`;
+  }
+}
+
+/** The Play Store app if it is there, its web page otherwise. */
+function openPlayStoreListing(component: AndroidEngineComponent): void {
+  const [appUrl, webUrl] = playStoreUrls(component);
+  void Linking.openURL(appUrl).catch(() =>
+    Linking.openURL(webUrl).catch(() => {}),
   );
 }
 
@@ -444,4 +547,10 @@ const styles = StyleSheet.create({
     backgroundColor: '#2563eb',
   },
   retryLabel: { color: '#fff', fontWeight: '600' },
+  secondaryButton: {
+    marginTop: 12,
+    paddingHorizontal: 20,
+    paddingVertical: 10,
+  },
+  secondaryLabel: { color: '#2563eb', fontWeight: '600' },
 });
