@@ -736,6 +736,39 @@ describe('ElevationProfile on a phone', () => {
     expect(sheet).not.toHaveAttribute('inert');
   });
 
+  it('comes back for the next selection after a swipe put it away', async () => {
+    render(<ElevationProfile />);
+    await act(async () => {
+      await selection.selectOsmTrail(async () => profile);
+    });
+    const sheet = screen.getByRole('dialog', { name: 'Elevation profile' });
+    // Dismissing from the keyboard takes the same path as a swipe below the
+    // peek: fit -> peek -> closed.
+    const handle = screen.getByRole('button', {
+      name: 'Collapse elevation profile',
+    });
+    for (let i = 0; i < 2; i += 1) {
+      fireEvent.keyDown(handle, { key: 'ArrowDown' });
+      await act(async () => {
+        await new Promise((resolve) => {
+          setTimeout(resolve, 20);
+        });
+      });
+    }
+    expect(getLayout().profileShown).toBe(false);
+    expect(sheet).toHaveAttribute('inert');
+
+    await act(async () => {
+      await selection.selectOsmTrail(async () => ({
+        ...profile,
+        trail: 'Next Trail',
+      }));
+    });
+    expect(getLayout().profileShown).toBe(true);
+    expect(sheet).not.toHaveAttribute('inert');
+    expect(screen.getByText('Next Trail')).toBeInTheDocument();
+  });
+
   it('stays down while the map menu is open over it', async () => {
     initLayout({ sidebarOpen: true });
     render(<ElevationProfile />);

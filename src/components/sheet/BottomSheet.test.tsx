@@ -21,6 +21,7 @@ beforeEach(() => {
   vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) =>
     setTimeout(() => callback(performance.now()), 0),
   );
+  vi.stubGlobal('cancelAnimationFrame', (id: number) => clearTimeout(id));
   // jsdom lays nothing out: give the header a height so peek is not zero.
   vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(
     function (this: HTMLElement) {
@@ -234,6 +235,7 @@ describe('BottomSheet', () => {
       ),
     );
     expect(document.activeElement).toHaveAttribute('data-sheet-handle');
+    // Down to the peek: the handle is still there, so focus stays on it.
     act(() =>
       rerender(
         <BottomSheet {...props} snap="peek">
@@ -241,7 +243,63 @@ describe('BottomSheet', () => {
         </BottomSheet>,
       ),
     );
+    expect(document.activeElement).toHaveAttribute('data-sheet-handle');
+    // Off the screen: focus goes back to the opener.
+    act(() =>
+      rerender(
+        <BottomSheet {...props} isOpen={false} snap="peek">
+          <div />
+        </BottomSheet>,
+      ),
+    );
     expect(document.activeElement).toBe(opener);
     opener.remove();
+  });
+
+  it('drops a pending report when it unmounts', async () => {
+    const onSnap = vi.fn();
+    const { unmount } = render(<Sheet snap="half" onSnap={onSnap} />);
+    drag(410, 90, 40);
+    unmount();
+    await afterReport();
+    expect(onSnap).not.toHaveBeenCalled();
+  });
+
+  it('leaves a no-drag area to its own touch handling at the top snap', async () => {
+    const onSnap = vi.fn();
+    render(
+      <BottomSheet
+        label="Elevation profile"
+        isOpen
+        snap="full"
+        snapPoints={SNAPS}
+        onSnap={onSnap}
+        header={<span>Header</span>}
+      >
+        <div data-sheet-no-drag="">
+          <span>Chart</span>
+        </div>
+        <span>Stats</span>
+      </BottomSheet>,
+    );
+    const pull = (target: Element) => {
+      fireEvent.touchStart(target, {
+        touches: [{ clientX: 100, clientY: 200 }],
+      });
+      for (let y = 210; y <= 400; y += 10) {
+        fireEvent.touchMove(target, {
+          touches: [{ clientX: 100, clientY: y }],
+        });
+      }
+      fireEvent.touchEnd(target, { touches: [] });
+    };
+    // Scrubbing the chart downward is a scrub, not a sheet drag.
+    pull(screen.getByText('Chart'));
+    await afterReport();
+    expect(onSnap).not.toHaveBeenCalled();
+    // The same pull elsewhere in the body, from the top of the list, is.
+    pull(screen.getByText('Stats'));
+    await afterReport();
+    expect(onSnap).toHaveBeenCalled();
   });
 });

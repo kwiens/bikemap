@@ -82,6 +82,7 @@ export function BottomSheet({
   const dragRef = useRef<DragState | null>(null);
   const frameRef = useRef(0);
   const reportFrameRef = useRef(0);
+  const reportTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   // Rendered state, updated only when the sheet heads to a new snap.
   const [restingAt, setRestingAt] = useState<SheetSnap | 'closed'>('closed');
 
@@ -181,16 +182,28 @@ export function BottomSheet({
    * a compositor animation, so once its first frame is out that render no
    * longer holds it back, but a render that ran first would.
    */
+  /** Drop a report not yet sent: a newer snap, or the sheet unmounting
+   *  (a phone rotated past the breakpoint must not hear a stale one). */
+  const cancelReport = useCallback(() => {
+    cancelAnimationFrame(reportFrameRef.current);
+    reportFrameRef.current = 0;
+    if (reportTimerRef.current) clearTimeout(reportTimerRef.current);
+    reportTimerRef.current = null;
+  }, []);
+
   const requestSnap = useCallback(
     (target: SheetSnap | 'closed', velocityPxPerMs = 0) => {
       settle(target, velocityPxPerMs);
-      cancelAnimationFrame(reportFrameRef.current);
+      cancelReport();
       reportFrameRef.current = requestAnimationFrame(() => {
         reportFrameRef.current = 0;
-        setTimeout(() => propsRef.current.onSnap(target), 0);
+        reportTimerRef.current = setTimeout(() => {
+          reportTimerRef.current = null;
+          propsRef.current.onSnap(target);
+        }, 0);
       });
     },
-    [settle],
+    [settle, cancelReport],
   );
 
   useLayoutEffect(() => {
@@ -215,10 +228,10 @@ export function BottomSheet({
       observer.disconnect();
       window.removeEventListener('resize', measure);
       cancelAnimationFrame(frameRef.current);
-      cancelAnimationFrame(reportFrameRef.current);
+      cancelReport();
       setSheetInset(sheetId, 0);
     };
-  }, [measure, sheetId]);
+  }, [measure, sheetId, cancelReport]);
 
   // Follow the parent's choice of snap.
   useLayoutEffect(() => {
@@ -239,10 +252,19 @@ export function BottomSheet({
     if (!sheet || !opener) return;
     if (isExpanded && document.activeElement === opener) {
       sheet.querySelector<HTMLElement>('[data-sheet-handle]')?.focus();
-    } else if (!isExpanded && sheet.contains(document.activeElement)) {
-      opener.focus();
     }
   }, [isExpanded, returnFocusRef]);
+  // Only a sheet that leaves the screen hands focus back. One that steps
+  // down to its peek keeps it on the handle, which is still there to press.
+  // A layout effect, so it runs before the browser drops focus from the
+  // newly inert sheet.
+  useLayoutEffect(() => {
+    const sheet = sheetRef.current;
+    const opener = returnFocusRef?.current;
+    if (!isOpen && sheet && opener && sheet.contains(document.activeElement)) {
+      opener.focus();
+    }
+  }, [isOpen, returnFocusRef]);
 
   // --- Dragging -----------------------------------------------------------
 
@@ -386,7 +408,12 @@ export function BottomSheet({
     if (!body) return;
     let start: { x: number; y: number; isOwned: boolean | null } | null = null;
     const onStart = (e: TouchEvent) => {
-      if (body.dataset.scrollable === undefined || e.touches.length !== 1) {
+      const target = e.target as Element | null;
+      if (
+        body.dataset.scrollable === undefined ||
+        e.touches.length !== 1 ||
+        target?.closest('[data-sheet-no-drag]')
+      ) {
         start = null;
         return;
       }

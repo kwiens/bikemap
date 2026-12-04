@@ -368,9 +368,15 @@ export function ElevationProfile() {
     }
   }, [curatedTrail]);
 
+  // On a phone a swipe down is the ordinary way to put the profile away, so
+  // the next selection brings it back. The desktop pane's × stays put, as it
+  // always has.
+  const isPhoneRef = useRef(isPhone);
+  isPhoneRef.current = isPhone;
   useEffect(() => {
     setIsShowingActions(false);
     setSheetSnap('fit');
+    if (isPhoneRef.current) setCollapsed(false);
     setHover(null);
     setLocationIndex(null);
     dispatchMapEvent(MAP_EVENTS.ELEVATION_HOVER, { lng: null, lat: null });
