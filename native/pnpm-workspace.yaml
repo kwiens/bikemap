@@ -9,3 +9,11 @@ packages:
 # native code (the next one here is @rnmapbox/maps) still assume a flat
 # node_modules often enough that Expo's own advice is to hoist.
 nodeLinker: hoisted
+
+# React Native 0.88's CLI plugin asks for metro ^0.87 while Expo SDK 58's
+# @expo/metro pins 0.88.1. With the hoisted layout above, the older metro
+# lands at the top of node_modules beside the newer metro-resolver, and
+# `expo export` and expo-doctor fail on a fresh install ("Cannot find module
+# metro-resolver/src/createDefaultContext.js"). One metro, Expo's, for both.
+overrides:
+  '@react-native/community-cli-plugin>metro': 0.88.1
