@@ -9,43 +9,14 @@ export interface RidePoint {
   segmentStart?: boolean; // true when this point follows a pause/recovery gap
 }
 
-// Slim point — persisted to storage (accuracy/speed dropped after stats computed)
-export interface StoredRidePoint {
-  lng: number;
-  lat: number;
-  altitude: number | null;
-  timestamp: number;
-  segmentStart?: boolean;
-}
-
-export interface RideStats {
-  distance: number; // meters
-  elapsedTime: number; // ms
-  movingTime: number; // ms (excluding stops)
-  avgSpeed: number; // m/s (distance / movingTime)
-  maxSpeed: number; // m/s
-  elevationGain: number; // meters
-  elevationLoss: number; // meters
-  elevationMin: number; // meters
-  elevationMax: number; // meters
-}
-
-export interface RecordedRide {
-  id: string;
-  name: string;
-  startTime: number; // Unix ms
-  endTime: number; // Unix ms
-  points: StoredRidePoint[];
-  stats: RideStats;
-  bounds: [number, number, number, number]; // [swLng, swLat, neLng, neLat]
-}
-
-export interface RideSummary {
-  id: string;
-  name: string;
-  startTime: number;
-  stats: RideStats;
-}
+// The saved shapes are part of the platform contract: the native app stores
+// them too.
+export type {
+  RecordedRide,
+  RideStats,
+  RideSummary,
+  StoredRidePoint,
+} from '@/platform/types';
 
 export function splitRideSegments<T extends { segmentStart?: boolean }>(
   points: T[],

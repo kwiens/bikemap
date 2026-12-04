@@ -1,0 +1,14 @@
+[
+  {
+    "action": "record",
+    "title": "Record a ride",
+    "iosSymbol": "record.circle",
+    "androidIcon": "shortcut_record"
+  },
+  {
+    "action": "trails-near-me",
+    "title": "Trails near me",
+    "iosSymbol": "mountain.2",
+    "androidIcon": "shortcut_trails"
+  }
+]

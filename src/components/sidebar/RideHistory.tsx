@@ -6,7 +6,7 @@ import { faBicycle } from '@fortawesome/free-solid-svg-icons';
 import type { RecordedRide, RideSummary } from '@/data/ride';
 import { MAP_EVENTS } from '@/events';
 import { useMapEvent } from '@/hooks/useMapEvent';
-import { getRideSummaries, getStorageUsage } from '@/utils/ride-storage';
+import { usePlatform } from '@/platform/context';
 import {
   formatDistance,
   formatDurationShort,
@@ -19,6 +19,9 @@ import { RideDetail } from './RideDetail';
 
 export interface RideHistoryProps {
   selectedRide: RecordedRide | null;
+  /** The selected ride is an imported GPX that is not saved yet. */
+  isSelectedRideImported?: boolean;
+  onImportedRideSaved?: (ride: RecordedRide) => void;
   pendingRideId?: string;
   onRideDeselect: () => void;
   onRideSelect: (rideId: string) => void;
@@ -27,18 +30,22 @@ export interface RideHistoryProps {
 
 export function RideHistory({
   selectedRide,
+  isSelectedRideImported = false,
+  onImportedRideSaved,
   pendingRideId,
   onRideDeselect,
   onRideSelect,
   isRecording,
 }: RideHistoryProps) {
   const [summaries, setSummaries] = useState<RideSummary[]>([]);
+  const { rides } = usePlatform();
 
   const refreshSummaries = useCallback(() => {
-    getRideSummaries()
+    rides
+      .list()
       .then(setSummaries)
       .catch(() => {});
-  }, []);
+  }, [rides]);
 
   useEffect(() => {
     refreshSummaries();
@@ -52,7 +59,10 @@ export function RideHistory({
   if (selectedRide) {
     return (
       <RideDetail
+        key={selectedRide.id}
         ride={selectedRide}
+        isImported={isSelectedRideImported}
+        onSaved={onImportedRideSaved}
         onClose={onRideDeselect}
         onDeleted={onRideDeselect}
       />
@@ -109,8 +119,11 @@ export function RideHistory({
           </div>
           <div className="text-xs text-gray-500 mt-1 ml-7">
             {formatDate(s.startTime)} &middot;{' '}
-            {formatDistance(s.stats.distance)} &middot;{' '}
-            {formatDurationShort(s.stats.elapsedTime)}
+            {formatDistance(s.stats.distance)}
+            {/* A planned route (an untimed GPX) has no duration. */}
+            {s.stats.elapsedTime > 0 && (
+              <> &middot; {formatDurationShort(s.stats.elapsedTime)}</>
+            )}
             {s.stats.elevationGain > 0 && (
               <> &middot; &uarr;{formatElevation(s.stats.elevationGain)}</>
             )}
@@ -127,12 +140,14 @@ function StorageIndicator() {
     usedKB: number;
     totalKB: number;
   } | null>(null);
+  const { rides } = usePlatform();
 
   useEffect(() => {
-    getStorageUsage()
+    rides
+      .usage()
       .then(setUsage)
       .catch(() => {});
-  }, []);
+  }, [rides]);
 
   if (!usage || usage.totalKB === 0) return null;
 

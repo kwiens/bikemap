@@ -159,7 +159,7 @@ Pull requests welcome — see **[CONTRIBUTING.md](CONTRIBUTING.md)** for dev set
 
 Open Bike Map installs to the home screen as a Progressive Web App and ships custom splash screens. Map tiles and live content require a network connection.
 
-The plan is a thin Expo (React Native) shell around the existing web app, shipping the same codebase to the iOS App Store and Google Play alongside the web PWA. The shell hosts the map in a WebView and provides what the web can't do well: background GPS for long rides, a reliable keep-awake, the device compass, and native share sheets. The map asks for those over a small JSON bridge — see [`docs/guides/native-shell.md`](docs/guides/native-shell.md) for the contract — and falls back to the Web APIs anywhere the shell doesn't provide them. The web app stays the source of truth; the shell is mechanical.
+The app is a thin Expo (React Native) shell around the existing web app, in [`native/`](native/README.md), shipping the same codebase to the iOS App Store and Google Play alongside the web PWA. It hosts the map in a WebView and provides what the web can't do well: accurate GPS, a reliable keep-awake, the device compass, and native share sheets. The map asks for those over a small JSON bridge — see [`docs/guides/native-shell.md`](docs/guides/native-shell.md) for the contract — and falls back to the Web APIs anywhere the shell doesn't provide them. The web app stays the source of truth; the shell is mechanical. It has not shipped to the stores yet, and background GPS for long rides with the screen off is the main piece still to build.
 
 ### Other things on the roadmap
 

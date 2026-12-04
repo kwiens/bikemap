@@ -1,6 +1,8 @@
 // Shared formatting utilities for ride data display
 
-export const METERS_PER_MILE = 1609.344;
+import { METERS_PER_MILE } from '../platform/ride-totals';
+
+export { METERS_PER_MILE };
 export const FEET_PER_METER = 3.28084;
 const MPH_PER_MPS = 2.23694;
 
@@ -62,4 +64,21 @@ export function downloadFile(
   a.download = filename;
   a.click();
   URL.revokeObjectURL(url);
+}
+
+const MINUTE_MS = 60_000;
+const HOUR_MS = 60 * MINUTE_MS;
+const DAY_MS = 24 * HOUR_MS;
+
+/** How long ago something was saved, in words: "just now", "5 minutes
+ *  ago", "3 hours ago", "2 days ago". */
+export function formatSavedAge(ageMs: number): string {
+  if (ageMs < MINUTE_MS) return 'just now';
+  const [count, unit] =
+    ageMs < HOUR_MS
+      ? [Math.floor(ageMs / MINUTE_MS), 'minute']
+      : ageMs < 2 * DAY_MS
+        ? [Math.floor(ageMs / HOUR_MS), 'hour']
+        : [Math.floor(ageMs / DAY_MS), 'day'];
+  return `${count} ${unit}${count === 1 ? '' : 's'} ago`;
 }

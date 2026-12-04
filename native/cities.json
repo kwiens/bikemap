@@ -1,0 +1,17 @@
+{
+  "chattanooga": {
+    "name": "Bike Chatt",
+    "slug": "bikechatt",
+    "url": "https://www.bikechatt.com",
+    "bundleId": "com.bikechatt.app",
+    "themeColor": "#c3f44d",
+    "easProjectId": "a475c81a-17e5-4bec-bc5b-60b110b3f857"
+  },
+  "bend": {
+    "name": "Ride Bend",
+    "slug": "ridebend",
+    "url": "https://www.ridebend.org",
+    "bundleId": "org.ridebend.app",
+    "themeColor": "#c3f44d"
+  }
+}

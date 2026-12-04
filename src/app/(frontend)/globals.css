@@ -164,6 +164,33 @@
     --app-accent: 165 215 48;
   }
 
+  /*
+   * Safe areas: how far to keep controls from the screen edges. Use these,
+   * never env(safe-area-inset-*) directly.
+   *
+   * In a browser or an installed PWA only the top inset applies, exactly as
+   * env() reports it. The Expo app draws the page under the system bars on
+   * every side and marks <html> with data-edge-to-edge
+   * (native/src/bridge/safe-area.ts). There every side applies, and on
+   * Android the app also passes the insets it measured, because a WebView
+   * older than 136 reports env() as zero. Where both are present they agree,
+   * so max() never counts one twice. docs/guides/native-shell.md
+   * "Safe areas".
+   */
+  :root {
+    --safe-top: env(safe-area-inset-top, 0px);
+    --safe-right: 0px;
+    --safe-bottom: 0px;
+    --safe-left: 0px;
+  }
+
+  :root[data-edge-to-edge] {
+    --safe-top: max(env(safe-area-inset-top, 0px), var(--native-safe-area-inset-top, 0px));
+    --safe-right: max(env(safe-area-inset-right, 0px), var(--native-safe-area-inset-right, 0px));
+    --safe-bottom: max(env(safe-area-inset-bottom, 0px), var(--native-safe-area-inset-bottom, 0px));
+    --safe-left: max(env(safe-area-inset-left, 0px), var(--native-safe-area-inset-left, 0px));
+  }
+
   /* Tailwind 3 defaults that v4 dropped and this UI was built against. */
   *,
   ::after,
@@ -219,6 +246,35 @@
     position: fixed;
     inset: 0;
     overscroll-behavior: none;
+  }
+
+  /*
+   * Inside the Expo app only (NativeShellDocument sets the attribute). The
+   * `html` rule above already turns off selection, the callout and the tap
+   * highlight everywhere. What is left: a quick second tap on a control must
+   * never zoom the page (`manipulation` is the value both engines document
+   * for that), and WebKit still lets a long-pressed link or image be dragged
+   * out of the page. Utilities win over this layer, so the elevation
+   * chart's `touch-none` stays.
+   */
+  html[data-native-shell] :is(
+      a,
+      button,
+      label,
+      select,
+      summary,
+      input,
+      [role='button'],
+      [role='tab'],
+      [role='switch'],
+      [role='checkbox'],
+      [role='radio']
+    ) {
+    @apply touch-manipulation;
+  }
+
+  html[data-native-shell] :is(a, img) {
+    -webkit-user-drag: none;
   }
 
   /* Next.js app wrapper */

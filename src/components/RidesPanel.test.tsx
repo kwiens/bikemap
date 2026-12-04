@@ -1,7 +1,8 @@
 /** @vitest-environment jsdom */
 
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import {
+  cleanup,
   render as renderReact,
   screen,
   fireEvent,
@@ -11,10 +12,12 @@ import { RidesPanel } from './RidesPanel';
 import { mapSelectionHarness } from '@/test/map-selection';
 import { MAP_EVENTS } from '@/events';
 import {
+  getLayout,
   initLayout,
   setSidebarOpen,
   setRidesPanelOpen,
 } from '@/hooks/useLayout';
+import { resetSheetHistory } from '@/components/sheet/sheet-history';
 
 // Mock useRideRecording hook — rebuilt each test via beforeEach
 function createMockHook() {
@@ -22,6 +25,7 @@ function createMockHook() {
     isRecording: false,
     isPaused: false,
     hasRecovery: false,
+    isRestored: true,
     elapsedTime: 0,
     liveDistance: 0,
     liveElevationGain: 0,
@@ -266,6 +270,16 @@ describe('RidesPanel', () => {
     expect(record).toBeEnabled();
   });
 
+  it('keeps Record unavailable until the recorder has checked for an unfinished ride', () => {
+    mockHook.isRestored = false;
+    render(<RidesPanel />);
+    openPanel();
+    const record = screen.getByText('Record a Ride').closest('button')!;
+    expect(record).toBeDisabled();
+    fireEvent.click(record);
+    expect(mockHook.startRecording).not.toHaveBeenCalled();
+  });
+
   it('does not start a recording while Save it is recovering the old ride', async () => {
     mockHook.hasRecovery = true;
     let finishRecovery!: (ride: { id: string }) => void;
@@ -326,5 +340,81 @@ describe('RidesPanel', () => {
     render(<RidesPanel />);
     act(() => setRidesPanelOpen(true));
     expect(screen.getByLabelText('Close rides panel')).toBeInTheDocument();
+  });
+});
+
+describe('RidesPanel on a phone', () => {
+  beforeEach(() => {
+    mockHook = createMockHook();
+    initLayout({ sidebarOpen: false });
+    resetSheetHistory();
+    vi.stubGlobal('innerWidth', 375);
+    vi.stubGlobal('innerHeight', 812);
+    vi.stubGlobal(
+      'ResizeObserver',
+      class ResizeObserver {
+        observe() {}
+        disconnect() {}
+      },
+    );
+  });
+
+  afterEach(async () => {
+    // Unmount first, so a closing sheet's own history.back() lands within
+    // this test and not in the next one.
+    cleanup();
+    vi.unstubAllGlobals();
+    await act(async () => {
+      await new Promise((resolve) => {
+        setTimeout(resolve, 50);
+      });
+    });
+  });
+
+  it('opens as a bottom sheet led by the record button', () => {
+    render(<RidesPanel />);
+    const sheet = screen.getByRole('dialog', { name: 'My rides' });
+    expect(sheet).toHaveAttribute('inert');
+    openPanel();
+    expect(sheet).not.toHaveAttribute('inert');
+    // The record control sits in the sheet's always-visible top, ahead of
+    // the ride history.
+    const record = screen.getByText('Record a Ride');
+    const history = screen.getByTestId('ride-history');
+    expect(
+      record.compareDocumentPosition(history) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+  });
+
+  it('closes when dismissed from the keyboard', async () => {
+    render(<RidesPanel />);
+    openPanel();
+    const handle = screen.getByRole('button', { name: 'Collapse my rides' });
+    // Half → peek → closed.
+    const afterSheetReport = () =>
+      act(async () => {
+        await new Promise((resolve) => {
+          setTimeout(resolve, 50);
+        });
+      });
+    fireEvent.keyDown(handle, { key: 'ArrowDown' });
+    await afterSheetReport();
+    expect(getLayout().ridesPanelOpen).toBe(true);
+    fireEvent.keyDown(handle, { key: 'ArrowDown' });
+    await afterSheetReport();
+    expect(getLayout().ridesPanelOpen).toBe(false);
+  });
+
+  it('closes on the back button', async () => {
+    render(<RidesPanel />);
+    openPanel();
+    await act(async () => {
+      window.history.back();
+      await new Promise((resolve) => {
+        setTimeout(resolve, 50);
+      });
+    });
+    expect(getLayout().ridesPanelOpen).toBe(false);
   });
 });

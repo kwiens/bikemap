@@ -4,8 +4,11 @@
     "public/register-sw.js",
     "public/sw.js",
     // Run manually when source icons change.
-    "scripts/generate-icons.mjs"
+    "scripts/generate-icons.mjs",
+    "scripts/generate-native-icons.mjs"
   ],
+  // The Expo app is its own package with its own lockfile and checks.
+  "ignore": ["native/**"],
   "ignoreDependencies": [
     // pnpm auto-installs Vite as Vitest's peer. This keeps Vite's optional
     // esbuild peer on a compatible version instead of Payload's older copy.

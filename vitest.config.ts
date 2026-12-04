@@ -8,6 +8,8 @@ export default defineConfig({
     // into jsdom with an `@vitest-environment` docblock.
     environment: 'node',
     watch: false,
+    // The Expo app runs its own vitest from native/.
+    exclude: ['**/node_modules/**', 'native/**'],
     setupFiles: ['./tests/vitest-setup.ts'],
     alias: {
       '@': resolve(import.meta.dirname, './src'),

@@ -1,0 +1,53 @@
+# Build the app for the iOS Simulator and the Android Emulator and run the
+# Maestro flows in .maestro/ against both, started by hand:
+#
+#   eas workflow:run .eas/workflows/e2e.yml
+#
+# This is the only automated way to see the iOS app run without a Mac.
+# Screenshots and screen recordings land in each test job's "Maestro Test
+# Results" artifact on expo.dev. Maestro jobs are in alpha and need a paid
+# Expo plan; the builds use the `e2e` profile, which needs no signing
+# credentials.
+
+name: E2E
+
+on:
+  workflow_dispatch: {}
+
+jobs:
+  build_ios_simulator:
+    type: build
+    params:
+      platform: ios
+      profile: e2e
+
+  build_android_emulator:
+    type: build
+    params:
+      platform: android
+      profile: e2e
+
+  test_ios:
+    type: maestro
+    needs: [build_ios_simulator]
+    environment: preview
+    params:
+      build_id: ${{ needs.build_ios_simulator.outputs.build_id }}
+      flow_path: ./.maestro
+      record_screen: true
+      retries: 1
+
+  test_android:
+    type: maestro
+    needs: [build_android_emulator]
+    environment: preview
+    # The Android Emulator needs nested virtualization. The default system
+    # image's WebView is too old for the site (Mapbox GL JS needs WebGL2), so
+    # pin a current one.
+    runs_on: linux-large-nested-virtualization
+    params:
+      build_id: ${{ needs.build_android_emulator.outputs.build_id }}
+      flow_path: ./.maestro
+      record_screen: true
+      retries: 1
+      android_system_image_package: 'system-images;android-35;google_apis;x86_64'

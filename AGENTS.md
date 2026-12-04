@@ -112,13 +112,13 @@ src/
 │   ├── context.tsx        # PlatformProvider / usePlatform (default: web)
 │   ├── position-watch.ts  # One shared, ref-counted GPS stream
 │   ├── web/               # Browser implementations
-│   └── native/            # React Native WebView bridge (Expo shell)
+│   └── native/            # React Native WebView bridge (page side)
 ├── utils/
 │   ├── map.ts             # Map layer plumbing, selection, bounds, geocoding
 │   ├── elevation-tiles.ts # Shared DEM decode (Terrain-RGB/Terrarium), tile URL + math
 │   ├── dem.ts             # Ride elevation correction (pre-cached z13 tiles)
 │   ├── osm-elevation.ts   # OSM trail elevation (live z14 tiles + precomputed)
-│   ├── ride-stats.ts, ride-storage.ts (IndexedDB), gpx.ts, compass.ts
+│   ├── ride-stats.ts, ride-storage.ts (IndexedDB; use usePlatform().rides), gpx.ts, compass.ts
 │   ├── request-hostname.ts # Server-side hostname resolution (shared by layout/manifest/about)
 │   └── format.ts, settings.ts, string.ts, svg.ts, html.ts
 ├── events.ts              # MAP_EVENTS — all custom DOM event names
@@ -130,9 +130,10 @@ src/
 - **`src/data/cities/types.ts`** defines `CityData` — the contract for what a city provides (routes, resources, MTB trail config, regionFor, optional `bikeNetworkUrl`/`bikeRoutesUrl`).
 - **`src/data/cities/index.ts`** registers cities in `cityDataById` and exposes `activeCityData`.
 - **City resolution** happens in `map.config.ts`: `resolveActiveCityId()` checks the hostname against `NEXT_PUBLIC_CITY_HOST_MAP`, falling back to `NEXT_PUBLIC_CITY_ID`, then Chattanooga. `parseCityId` derives valid ids from `cityConfigs` keys — adding a city to the registry is sufficient. Server components (`layout.tsx`, `manifest.ts`, `about/page.tsx`) resolve per-request via `getRequestHostname()`; client code binds `activeCityData` at module load (works because the map is client-only).
-- **Style ownership** (`src/data/mapbox-style.ts`): the shared Mapbox Studio style is Chattanooga's. `hiddenStyleLayerIdsFor(city)` computes which style-baked route layers a city must hide (everything it doesn't own) — a new city never imports another city's data. `loadOptimizedMapStyle` removes the orphan TPL layer and its dedicated tileset before map creation, and also removes Studio route data for cities with their own runtime route source; `hideStrayStyleLayers` is the visual fallback when that style fetch fails.
+- **Style ownership** (`src/data/mapbox-style.ts`): the shared Mapbox Studio style is Chattanooga's. `hiddenStyleLayerIdsFor(city)` computes which style-baked route layers a city must hide (everything it doesn't own) — a new city never imports another city's data. `loadOptimizedMapStyle` removes the orphan TPL layer and its dedicated tileset before map creation, removes Studio route data for cities with their own runtime route source, and drops the style's imported Mapbox Standard basemap, which the classic layers paint over and which more than doubled the layers drawn each frame (`removeOverdrawnBasemapImports`). `hideStrayStyleLayers` is the visual fallback when that style fetch fails; the unmodified style URL then still draws Standard.
 - **Per-city static data** lives under `public/data/<city>/` (GeoJSON) and `public/data/elevation/<city>/` (per-trail elevation JSONs — city-scoped so same-named trails can't collide).
-- Adding a city: extend `CityId`, add a `MapConfig` + `SiteConfig`, create `src/data/cities/<city>/`, register it in `cityDataById`, add the hostname to `NEXT_PUBLIC_CITY_HOST_MAP`, and provide `public/data/<city>/` assets. `MapConfig.provider` (`src/config/map-provider.ts`) holds the city's map-vendor endpoints: style, Styles API, token, browser DEM, geocoder, and CSP hosts. Every city uses `mapboxProvider()` today. Still shared or Mapbox-only: `trailMeasurementDem` and `editorBasemaps` (global), the Studio style's Mapbox Standard import, `mapbox://` glyphs and sprite with Maki icon names, `mapbox://` source handling in `utils/map.ts`, and the Terrain-RGB tiles in `public/terrain/13`.
+- Adding a city: extend `CityId`, add a `MapConfig` + `SiteConfig`, create `src/data/cities/<city>/`, register it in `cityDataById`, add the hostname to `NEXT_PUBLIC_CITY_HOST_MAP`, and provide `public/data/<city>/` assets. `MapConfig.provider` (`src/config/map-provider.ts`) holds the city's map-vendor endpoints: style, Styles API, token, browser DEM, geocoder, and CSP hosts. Every city uses `mapboxProvider()` today. Still shared or Mapbox-only: `trailMeasurementDem` and `editorBasemaps` (global), the Studio style's Mapbox Standard import (dropped at runtime by `removeOverdrawnBasemapImports`, but still in the style itself), `mapbox://` glyphs and sprite with Maki icon names, `mapbox://` source handling in `utils/map.ts`, and the Terrain-RGB tiles in `public/terrain/13`.
+  For the Expo app, add the city to `native/cities.json` (name, slug, bundle id — permanent once published — and the URL production answers on), add `<city>-*` profiles to `native/eas.json`, then run `BIKEMAP_CITY=<city> eas init` in `native/` and paste the printed id into `easProjectId`. `src/config/native-app.test.ts` fails until `cities.json` covers every site city with a matching name, colour and host.
 
 ### Core Data Flow
 
@@ -384,13 +385,17 @@ clicked way, those stats drive the pane's **headline numbers** (via
 
 ### Platform services (GPS, keep-awake, compass)
 
-The map runs in a browser today and inside an Expo (React Native WebView) shell
-later, where the native side provides background location, keep-awake and the
-compass. Everything that touches a device capability goes through
+The map runs in a browser and inside the Expo app in `native/` (a React Native
+WebView), where the native side provides GPS, keep-awake, the compass and the
+share sheet. `native/` is its own package with its own pnpm root, lockfile and
+checks (`cd native && pnpm check`); the root `pnpm check` ignores it, and its
+own [`AGENTS.md`](native/AGENTS.md) and [`README.md`](native/README.md) cover
+building it. Everything that touches a device capability goes through
 `src/platform/`:
 
 - **`types.ts`** defines the contracts: `GeolocationService`, `PositionWatch`,
-  `KeepAwakeService`, `HeadingService`, bundled as `PlatformServices` with a
+  `KeepAwakeService`, `HeadingService`, `HapticsService` (silent in a
+  browser), bundled as `PlatformServices` with a
   `kind: 'web' | 'native'`. Fixes are the app's own `PositionFix`, never a DOM
   `GeolocationPosition`; errors are `'permission-denied' | 'unavailable' |
   'timeout'`.
@@ -406,6 +411,10 @@ compass. Everything that touches a device capability goes through
   contract in [`docs/guides/native-shell.md`](docs/guides/native-shell.md));
   anything else is the browser. Change `protocol.ts` and that guide together.
   A capability the host doesn't claim keeps its web implementation.
+  Shell-only page behaviour keys off `isInsideNativeShell()`: the
+  `html[data-native-shell]` touch rules in `globals.css`, and `page/ready`
+  (`announcePageReady`), which lets the app hold its splash until the map
+  has drawn.
 - **`positions` is one shared, ref-counted GPS stream.** `useLocationTracking`
   (the dot, follow-me and compass mode) and `useRideRecording` both subscribe
   to it, so recording never starts a second watch. The first subscriber
@@ -419,8 +428,26 @@ compass. Everything that touches a device capability goes through
   way and keeps the watch running — so tracking hides the dot and the
   recorder keeps recording. Don't let a subscriber classify errors itself:
   one that joined later would disagree with the stream.
+- **Saved rides go through `usePlatform().rides`** (`RideStoreService`), never
+  `saveRide` / `loadRide` / `renameRide` / `deleteRide` from
+  `utils/ride-storage.ts` directly: inside an app that claims `rides` the
+  host is the store of record and IndexedDB is its mirror
+  (`platform/native/rides.ts`; "Saved rides" in
+  `docs/guides/native-shell.md`). The in-progress checkpoint functions stay
+  in `ride-storage.ts`. The saved shapes (`RecordedRide`, `RideSummary`) live
+  in `platform/types.ts`, because the host may import only `src/platform`.
+- **`ride-totals.ts`** holds the recording rules shared with the Expo app
+  (accuracy limit, segment gap, auto-pause, distance), which folds its
+  background fixes into lock-screen time and distance. `useRideRecording`
+  takes its constants from there; `useRideRecording.parity.test.ts` fails
+  if the page and the app would show a rider different numbers.
 - **`useKeepAwake(active)`** holds the platform's screen lock; holders are
   counted, so tracking and recording can each hold it.
+- **A file handed to the app** (a GPX opened with it or shared to it) reaches
+  the page through `usePlatform().fileImport`, as untrusted bytes, and is
+  parsed by `parseGpx` (`src/utils/gpx.ts`). Extend that service for any
+  other incoming file rather than adding a second path; see "Imported files"
+  in `docs/guides/native-shell.md`.
 - The GPS watch starts on the first explicit opt-in (locate button or Record),
   never on map load, and stays on for the life of the map once started so a
   rider can turn following off and still see where they are.
@@ -443,6 +470,18 @@ The map can be framed on third-party sites via `<iframe src="https://bikechatt.c
 - **Framing headers** come from `embedHeaders()` in `src/utils/embed-headers.ts`, wired into `next.config.ts`. `/embed` — that exact path, not a prefix — gets `frame-ancestors` from the `EMBED_ALLOWED_ORIGINS` env var (unset = any site); every other path, `/embed/demo` included, gets `frame-ancestors 'self'`. The two `source` patterns must stay mutually exclusive: Next appends the headers of every matching rule and browsers intersect multiple CSPs, so an overlap silently applies the stricter one and blanks the frame. `EMBED_ALLOWED_ORIGINS` is read at **build** time, so changing it needs a redeploy. The Mapbox token's URL restriction keeps working because the iframe document's origin is ours.
 - **Partner snippet requirements:** `allow="geolocation; fullscreen; gyroscope; accelerometer; magnetometer"` for locate-me/compass, and an explicit height (the snippet uses `aspect-ratio`). `public/register-sw.js` skips registration inside frames.
 - CORS is not involved: the iframe runs on our origin, so tile/GBFS/data fetches are unchanged. Parent↔iframe control, if ever needed, is a `postMessage` adapter over `MAP_EVENTS` with an origin check.
+
+### Offline (service worker)
+
+`public/sw.js` lets the site and the Expo app open with no signal after one
+online launch: pages and our trail, route and elevation data are network
+first with a saved fallback, hashed build files cache first. It never
+touches another origin (Mapbox's terms forbid caching its tiles), so
+offline the map draws on `offlineMapStyle()`. `OfflineBanner` shows the age
+of what the rider sees (`CityContent.readAtMs`). Rules, freshness policy and
+the iOS App-Bound Domains requirement: [`docs/guides/offline.md`](docs/guides/offline.md).
+The worker is plain JavaScript tested by `tests/service-worker.test.ts`. To
+retire it, ship a worker that unregisters itself, never a 404.
 
 ### The map-ready handshake
 

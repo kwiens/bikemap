@@ -3,6 +3,7 @@ import type * as GeoJSON from 'geojson';
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import {
+  updateRideLayer,
   geocodeAddress,
   updateRouteOpacity,
   calculateRouteBounds,
@@ -13,10 +14,18 @@ import {
   initMtnBikeColors,
   hideStrayStyleLayers,
   removeStrayTrailDataFromStyle,
+  removeOverdrawnBasemapImports,
   loadOptimizedMapStyle,
+  offlineMapStyle,
+  isOfflineMapStyle,
+  isShowingOfflineStyle,
+  restoreMapStyle,
+  waitForMapLoad,
   detectTrailAtPoint,
   toLngLatBounds,
   loadCuratedGeojson,
+  refreshMapContent,
+  BIKE_ROUTE_SOURCE_ID,
   TRAIL_LAYERS,
   BIKE_ROUTE_LAYER_ID,
   BIKE_ROUTE_CASING_LAYER_ID,
@@ -38,6 +47,7 @@ import {
 } from '@/data/osm-trails';
 import type { BikeRoute, MountainBikeTrail } from '@/data/geo_data';
 import { MTN_BIKE_LAYER_ID } from '@/data/geo_data';
+import { MTN_BIKE_SOURCE_ID } from '@/data/mountain-bike-trails';
 import {
   STYLE_OWNED_ROUTE_LAYER_IDS,
   STYLE_OWNED_ROUTE_TILESET_IDS,
@@ -993,6 +1003,199 @@ describe('TRAIL_LAYERS', () => {
 // the static file the database was seeded from. Without the fallback, a 503 or
 // an unseeded database draws no lines while the sidebar still lists every
 // trail — so clicking one zooms to blank basemap.
+describe('refreshMapContent', () => {
+  const route = (id: string) => ({
+    type: 'Feature' as const,
+    properties: { id },
+    geometry: {
+      type: 'LineString' as const,
+      coordinates: [
+        [-85.3, 35.0],
+        [-85.31, 35.01],
+      ],
+    },
+  });
+  const ROUTES_URL = '/api/map/routes?city=chattanooga';
+
+  function mapWithSources(sourceIds: string[]) {
+    const setData = new Map(sourceIds.map((id) => [id, vi.fn()]));
+    const map = {
+      getSource: vi.fn((id: string) =>
+        setData.has(id) ? { setData: setData.get(id) } : undefined,
+      ),
+    } as unknown as mapboxgl.Map;
+    return { map, setData };
+  }
+
+  function answer(body: unknown) {
+    return new Response(JSON.stringify(body), {
+      headers: { 'Content-Type': 'application/json' },
+    });
+  }
+
+  it('swaps fresh trails and routes into the sources the map has', async () => {
+    const previousFetch = global.fetch;
+    global.fetch = vi.fn(async (url: string) =>
+      url === ROUTES_URL
+        ? answer({
+            type: 'FeatureCollection',
+            features: [route('riverwalk'), route('retired')],
+          })
+        : answer({ type: 'FeatureCollection', features: [route('a-trail')] }),
+    ) as unknown as typeof fetch;
+    const { map, setData } = mapWithSources([
+      MTN_BIKE_SOURCE_ID,
+      BIKE_ROUTE_SOURCE_ID,
+    ]);
+
+    try {
+      await refreshMapContent(map, ROUTES_URL, [
+        { id: 'riverwalk' } as BikeRoute,
+      ]);
+    } finally {
+      global.fetch = previousFetch;
+    }
+
+    expect(setData.get(MTN_BIKE_SOURCE_ID)).toHaveBeenCalledOnce();
+    // Only the routes the map draws from this source.
+    expect(setData.get(BIKE_ROUTE_SOURCE_ID)).toHaveBeenCalledExactlyOnceWith({
+      type: 'FeatureCollection',
+      features: [route('riverwalk')],
+    });
+  });
+
+  it('leaves the map alone when it has no such sources', async () => {
+    const previousFetch = global.fetch;
+    global.fetch = vi.fn() as unknown as typeof fetch;
+    const { map } = mapWithSources([]);
+
+    try {
+      await refreshMapContent(map, ROUTES_URL, []);
+      expect(global.fetch).not.toHaveBeenCalled();
+    } finally {
+      global.fetch = previousFetch;
+    }
+  });
+
+  it('keeps the current routes when the answer has none of them', async () => {
+    const previousFetch = global.fetch;
+    global.fetch = vi.fn(async () =>
+      answer({ type: 'FeatureCollection', features: [route('other')] }),
+    ) as unknown as typeof fetch;
+    const { map, setData } = mapWithSources([BIKE_ROUTE_SOURCE_ID]);
+
+    try {
+      await refreshMapContent(map, ROUTES_URL, [
+        { id: 'riverwalk' } as BikeRoute,
+      ]);
+    } finally {
+      global.fetch = previousFetch;
+    }
+
+    expect(setData.get(BIKE_ROUTE_SOURCE_ID)).not.toHaveBeenCalled();
+  });
+
+  /** A loaded map with no route source: the launch's route request failed. */
+  function mapWithoutRoutes() {
+    const sources = new Map<string, unknown>();
+    const layers = new Map<string, mapboxgl.AnyLayer>();
+    const map = {
+      getSource: vi.fn((id: string) => sources.get(id)),
+      addSource: vi.fn((id: string, spec: unknown) => sources.set(id, spec)),
+      getLayer: vi.fn((id: string) => layers.get(id)),
+      removeLayer: vi.fn((id: string) => layers.delete(id)),
+      addLayer: vi.fn((layer: mapboxgl.AnyLayer) => {
+        layers.set(layer.id, layer);
+      }),
+      getStyle: vi.fn(() => ({
+        layers: [{ id: 'road-label', type: 'symbol', 'source-layer': 'road' }],
+      })),
+    };
+    return { map, layers };
+  }
+
+  it('creates the route layer when the launch had no route answer', async () => {
+    const previousFetch = global.fetch;
+    global.fetch = vi.fn(async () =>
+      answer({
+        type: 'FeatureCollection',
+        features: [route('riverwalk'), route('retired')],
+      }),
+    ) as unknown as typeof fetch;
+    const { map, layers } = mapWithoutRoutes();
+
+    let result;
+    try {
+      result = await refreshMapContent(
+        map as unknown as mapboxgl.Map,
+        ROUTES_URL,
+        [{ id: 'riverwalk', color: '#2563EB', defaultWidth: 4 } as BikeRoute],
+      );
+    } finally {
+      global.fetch = previousFetch;
+    }
+
+    expect(map.addSource).toHaveBeenCalledExactlyOnceWith(
+      BIKE_ROUTE_SOURCE_ID,
+      expect.objectContaining({
+        data: { type: 'FeatureCollection', features: [route('riverwalk')] },
+      }),
+    );
+    expect([...layers.keys()]).toEqual([
+      BIKE_ROUTE_CASING_LAYER_ID,
+      BIKE_ROUTE_LAYER_ID,
+    ]);
+    // Under the road labels, where the launch would have put them.
+    expect(map.addLayer).toHaveBeenLastCalledWith(
+      expect.objectContaining({ id: BIKE_ROUTE_LAYER_ID }),
+      'road-label',
+    );
+    expect(result).toEqual({
+      routeCollection: {
+        type: 'FeatureCollection',
+        features: [route('riverwalk'), route('retired')],
+      },
+      didAddRouteLayer: true,
+    });
+  });
+
+  it('asks again on the next refresh while the route request keeps failing', async () => {
+    const previousFetch = global.fetch;
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(new Response('', { status: 503 }))
+      .mockResolvedValueOnce(
+        answer({ type: 'FeatureCollection', features: [route('riverwalk')] }),
+      );
+    global.fetch = fetchMock as unknown as typeof fetch;
+    const { map } = mapWithoutRoutes();
+    const routes = [{ id: 'riverwalk' } as BikeRoute];
+
+    let first;
+    let second;
+    try {
+      first = await refreshMapContent(
+        map as unknown as mapboxgl.Map,
+        ROUTES_URL,
+        routes,
+      );
+      second = await refreshMapContent(
+        map as unknown as mapboxgl.Map,
+        ROUTES_URL,
+        routes,
+      );
+    } finally {
+      global.fetch = previousFetch;
+      warn.mockRestore();
+    }
+
+    expect(first).toEqual({ routeCollection: null, didAddRouteLayer: false });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(second?.didAddRouteLayer).toBe(true);
+  });
+});
+
 describe('loadCuratedGeojson', () => {
   const API = '/api/map/trails?city=bend';
   const STATIC = '/data/bend/trails.geojson';
@@ -1276,6 +1479,113 @@ describe('optimized Studio trail cleanup', () => {
   });
 });
 
+describe('removeOverdrawnBasemapImports', () => {
+  const standardImport = {
+    id: 'basemap',
+    url: 'mapbox://styles/mapbox/standard',
+  };
+
+  it('drops an imported basemap that the style paints over', () => {
+    const style = {
+      version: 8,
+      imports: [standardImport],
+      sources: {},
+      layers: [
+        { id: 'land', type: 'background' },
+        { id: 'road', type: 'line', source: 'composite' },
+      ],
+    } as unknown as mapboxgl.StyleSpecification;
+
+    const result = removeOverdrawnBasemapImports(style);
+
+    expect(result.imports).toBeUndefined();
+    expect(result.layers).toBe(style.layers);
+    expect(style.imports).toHaveLength(1);
+  });
+
+  it('keeps the import of a style that has no basemap of its own', () => {
+    const style = {
+      version: 8,
+      imports: [standardImport],
+      sources: {},
+      layers: [{ id: 'trails', type: 'line', source: 'trails' }],
+    } as unknown as mapboxgl.StyleSpecification;
+
+    expect(removeOverdrawnBasemapImports(style)).toBe(style);
+  });
+
+  it('keeps an import that is not the Standard basemap', () => {
+    const overlay = {
+      id: 'trail-overlay',
+      url: 'mapbox://styles/example/trail-overlay',
+    };
+    const style = {
+      version: 8,
+      imports: [standardImport, overlay],
+      sources: {},
+      layers: [{ id: 'land', type: 'background' }],
+    } as unknown as mapboxgl.StyleSpecification;
+
+    expect(removeOverdrawnBasemapImports(style).imports).toEqual([overlay]);
+  });
+
+  it('recognises Standard variants by URL, whatever the import is called', () => {
+    for (const url of [
+      'mapbox://styles/mapbox/standard',
+      'mapbox://styles/mapbox/standard-satellite',
+      'mapbox://styles/mapbox/standard?optimize=true',
+    ]) {
+      const style = {
+        version: 8,
+        imports: [{ id: 'base', url }],
+        sources: {},
+        layers: [{ id: 'land', type: 'background' }],
+      } as unknown as mapboxgl.StyleSpecification;
+      expect(removeOverdrawnBasemapImports(style).imports, url).toBeUndefined();
+    }
+  });
+
+  it('leaves a style without imports alone', () => {
+    const style = {
+      version: 8,
+      sources: {},
+      layers: [{ id: 'land', type: 'background' }],
+    } as unknown as mapboxgl.StyleSpecification;
+
+    expect(removeOverdrawnBasemapImports(style)).toBe(style);
+  });
+});
+
+describe('updateRideLayer', () => {
+  function rideMap(isStyleLoaded: boolean) {
+    return {
+      getSource: vi.fn().mockReturnValue(undefined),
+      getLayer: vi.fn().mockReturnValue(undefined),
+      isStyleLoaded: vi.fn().mockReturnValue(isStyleLoaded),
+      addSource: vi.fn(),
+      addLayer: vi.fn(),
+    } as unknown as mapboxgl.Map;
+  }
+  const segments: [number, number][][] = [
+    [
+      [-85.3, 35.0],
+      [-85.31, 35.01],
+    ],
+  ];
+
+  it('waits for the next fix while a new style is still loading', () => {
+    const map = rideMap(false);
+    expect(() => updateRideLayer(map, segments)).not.toThrow();
+    expect(map.addSource).not.toHaveBeenCalled();
+  });
+
+  it('adds the track once the style can take it', () => {
+    const map = rideMap(true);
+    updateRideLayer(map, segments);
+    expect(map.addSource).toHaveBeenCalled();
+  });
+});
+
 describe('detectTrailAtPoint', () => {
   function createMockMap(
     overrides: Record<string, unknown> = {},
@@ -1542,6 +1852,185 @@ describe('removeStyleOwnedBikeRoutes', () => {
     } finally {
       global.fetch = previousFetch;
     }
+  });
+});
+
+describe('offline basemap', () => {
+  it('draws on the blank offline style when the style request gets no answer offline', async () => {
+    const previousFetch = global.fetch;
+    global.fetch = vi.fn().mockRejectedValue(new TypeError('Load failed'));
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    vi.stubGlobal('navigator', { onLine: false });
+
+    try {
+      await expect(
+        loadOptimizedMapStyle(
+          testProvider('test-token', 'mapbox://styles/example/style'),
+          false,
+        ),
+      ).resolves.toEqual(offlineMapStyle());
+    } finally {
+      vi.unstubAllGlobals();
+      global.fetch = previousFetch;
+      warn.mockRestore();
+    }
+  });
+
+  it('keeps the configured style when the style request fails while online', async () => {
+    const previousFetch = global.fetch;
+    global.fetch = vi.fn().mockRejectedValue(new TypeError('Load failed'));
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    vi.stubGlobal('navigator', { onLine: true });
+
+    try {
+      await expect(
+        loadOptimizedMapStyle(
+          testProvider('test-token', 'mapbox://styles/example/style'),
+          false,
+        ),
+      ).resolves.toBe('mapbox://styles/example/style');
+    } finally {
+      vi.unstubAllGlobals();
+      global.fetch = previousFetch;
+      warn.mockRestore();
+    }
+  });
+
+  it('has no sources and no sprite, so nothing in it can fail to load', () => {
+    const style = offlineMapStyle();
+
+    expect(style.sources).toEqual({});
+    expect(style.sprite).toBeUndefined();
+    expect(style.layers.map((layer) => layer.type)).toEqual(['background']);
+  });
+
+  function fakeLoadingMap() {
+    const handlers = new Map<string, Set<(event: object) => void>>();
+    const map = {
+      on: vi.fn((type: string, handler: (event: object) => void) => {
+        if (!handlers.has(type)) handlers.set(type, new Set());
+        handlers.get(type)?.add(handler);
+      }),
+      once: vi.fn((type: string, handler: (event: object) => void) =>
+        map.on(type, handler),
+      ),
+      off: vi.fn((type: string, handler: (event: object) => void) =>
+        handlers.get(type)?.delete(handler),
+      ),
+      setStyle: vi.fn(),
+      fire: (type: string, event: object = {}) =>
+        handlers.get(type)?.forEach((handler) => handler(event)),
+    };
+    return map;
+  }
+
+  it('does not give up on the map when tiles fail to load', async () => {
+    const map = fakeLoadingMap();
+    const loaded = waitForMapLoad(map as unknown as mapboxgl.Map, () => false);
+
+    map.fire('error', { error: new Error('tile'), tile: {} });
+    map.fire('load');
+
+    await expect(loaded).resolves.toBeUndefined();
+  });
+
+  it('swaps in the offline style once when the style fails offline', async () => {
+    const map = fakeLoadingMap();
+    const loaded = waitForMapLoad(map as unknown as mapboxgl.Map, () => true);
+
+    map.fire('error', { error: new Error('Failed to load imports') });
+    map.fire('load');
+
+    await expect(loaded).resolves.toBeUndefined();
+    expect(map.setStyle).toHaveBeenCalledExactlyOnceWith(offlineMapStyle());
+  });
+
+  it('tells the offline style from a Mapbox style', () => {
+    expect(isOfflineMapStyle(offlineMapStyle())).toBe(true);
+    expect(
+      isOfflineMapStyle({
+        version: 8,
+        sources: {},
+        layers: [{ id: 'land', type: 'background' }],
+      }),
+    ).toBe(false);
+    expect(isOfflineMapStyle('mapbox://styles/example/style')).toBe(false);
+
+    const layerIds = new Set(offlineMapStyle().layers.map(({ id }) => id));
+    const onOffline = {
+      getLayer: (id: string) => (layerIds.has(id) ? {} : undefined),
+    } as unknown as mapboxgl.Map;
+    const onBasemap = {
+      getLayer: () => undefined,
+    } as unknown as mapboxgl.Map;
+    expect(isShowingOfflineStyle(onOffline)).toBe(true);
+    expect(isShowingOfflineStyle(onBasemap)).toBe(false);
+  });
+
+  const basemap: mapboxgl.StyleSpecification = {
+    version: 8,
+    sources: {},
+    layers: [{ id: 'land', type: 'background' }],
+  };
+
+  it('restores the basemap with a full rebuild once its style loads', async () => {
+    const map = fakeLoadingMap();
+    const restored = restoreMapStyle(map as unknown as mapboxgl.Map, basemap);
+
+    map.fire('error', { error: new Error('tile'), tile: {} });
+    map.fire('style.load');
+
+    await expect(restored).resolves.toBe(true);
+    expect(map.setStyle).toHaveBeenCalledExactlyOnceWith(basemap, {
+      diff: false,
+    });
+  });
+
+  it('goes back to the offline style when the basemap fails to load', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const map = fakeLoadingMap();
+    const restored = restoreMapStyle(map as unknown as mapboxgl.Map, basemap);
+
+    map.fire('error', { error: new Error('Failed to load imports') });
+    map.fire('style.load');
+
+    await expect(restored).resolves.toBe(false);
+    expect(map.setStyle).toHaveBeenLastCalledWith(offlineMapStyle(), {
+      diff: false,
+    });
+    warn.mockRestore();
+  });
+
+  it('goes back to the offline style when the basemap never loads', async () => {
+    vi.useFakeTimers();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const map = fakeLoadingMap();
+    const restored = restoreMapStyle(
+      map as unknown as mapboxgl.Map,
+      basemap,
+      1_000,
+    );
+
+    vi.advanceTimersByTime(1_000);
+    map.fire('style.load');
+
+    await expect(restored).resolves.toBe(false);
+    expect(map.setStyle).toHaveBeenCalledTimes(2);
+    expect(map.setStyle).toHaveBeenLastCalledWith(offlineMapStyle(), {
+      diff: false,
+    });
+    warn.mockRestore();
+    vi.useRealTimers();
+  });
+
+  it('reports a style that fails online (a revoked token)', async () => {
+    const map = fakeLoadingMap();
+    const loaded = waitForMapLoad(map as unknown as mapboxgl.Map, () => false);
+
+    map.fire('error', { error: new Error('Unauthorized') });
+
+    await expect(loaded).rejects.toThrow('Unauthorized');
+    expect(map.setStyle).not.toHaveBeenCalled();
   });
 });
 

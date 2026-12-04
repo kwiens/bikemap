@@ -1,0 +1,21 @@
+{
+  "extends": "expo/tsconfig.base",
+  "compilerOptions": {
+    "strict": true,
+    "noEmit": true,
+    "paths": {
+      "@bikemap/platform/*": ["../src/platform/*"]
+    }
+  },
+  "include": [
+    "App.tsx",
+    "index.ts",
+    "app.config.ts",
+    "cities.ts",
+    "cities.json",
+    "shortcuts.json",
+    "src",
+    "vitest.config.mts",
+    "expo-env.d.ts"
+  ]
+}

@@ -1,6 +1,13 @@
 'use client';
 
-import { useState, useEffect, useRef, useCallback, useId } from 'react';
+import {
+  useState,
+  useEffect,
+  useRef,
+  useCallback,
+  useId,
+  useMemo,
+} from 'react';
 import { MAP_EVENTS, dispatchMapEvent } from '@/events';
 import {
   useMapSelection,
@@ -8,6 +15,7 @@ import {
 } from '@/components/map-selection';
 import { useMapEvent } from '@/hooks/useMapEvent';
 import {
+  bottomSheetFor,
   getLayout,
   isMobileViewport,
   setSidebarOpen,
@@ -16,6 +24,9 @@ import {
   useSeedLayout,
 } from '@/hooks/useLayout';
 import { useOutsideTap } from '@/hooks/useOutsideTap';
+import { useIsPhone } from '@/hooks/useIsPhone';
+import { BottomSheet, type SheetSnap } from '@/components/sheet/BottomSheet';
+import { useBackDismiss } from '@/components/sheet/sheet-history';
 import { onMapReady } from '@/utils/map-ready';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
 import {
@@ -41,6 +52,7 @@ import { getRideStyle } from './WelcomeModal';
 import { getSetting, setSetting } from '@/utils/settings';
 import {
   SIDEBAR_COLORS,
+  SIDEBAR_SURFACE_CLASS,
   SIDEBAR_THEME_CLASS,
   TOGGLE_BTN_CLASS,
   TOGGLE_ICON_CLASS,
@@ -54,6 +66,7 @@ import type { MapFeature } from '@/data/map-features';
 import { bikeNetworkUrl, bikeResources } from '@/data/geo_data';
 import { getBikeRoutes } from '@/data/route-source';
 import { getMountainBikeTrails } from '@/data/trail-source';
+import { peekLaunchAction } from '@/utils/launch-action';
 
 // Main provider component
 export function MapLegendProvider({
@@ -77,7 +90,12 @@ export function MapLegendProvider({
       ? embedOptions.sidebarOpen
       : (getSetting('sidebarOpen') ?? true),
   }));
-  const { sidebarOpen: isOpen, ridesPanelOpen } = useLayout();
+  const layout = useLayout();
+  const { sidebarOpen: isOpen, ridesPanelOpen } = layout;
+  const isPhone = useIsPhone();
+  // How far a phone sheet opens when the menu is open: half until the rider
+  // drags it to full, then full until they drag it back.
+  const [openSnap, setOpenSnap] = useState<'half' | 'full'>('half');
   const selection = useMapSelection();
   const { select } = useMapSelectionStore();
   const selectedRoute = selection?.kind === 'route' ? selection.routeId : null;
@@ -88,6 +106,10 @@ export function MapLegendProvider({
       if (isEmbed) {
         return embedOptions.mode === 'mtb' ? 'trails' : 'routes';
       }
+      // The "Trails near me" shortcut opens on the trails, whatever was
+      // last chosen; the map (Map.tsx) takes the action and follows the
+      // rider.
+      if (peekLaunchAction('trails-near-me')) return 'trails';
       const saved = getSetting('activeTab');
       if (saved === 'routes' && hasRoutesSection) return saved;
       if (saved === 'trails') return saved;
@@ -102,6 +124,12 @@ export function MapLegendProvider({
     if (tab === 'routes' && !hasRoutesSection) return;
     setActiveSection(tab);
     setSetting('activeTab', tab);
+  };
+  // On a phone the switch is also the menu's peek: choosing a family there
+  // opens the menu onto its list.
+  const selectTab = (tab: 'routes' | 'trails') => {
+    switchTab(tab);
+    if (isPhone) setSidebarOpen(true);
   };
   const visibleSection = isEmbed
     ? embedOptions.mode === 'mtb'
@@ -135,6 +163,21 @@ export function MapLegendProvider({
     closeOnMobile,
   );
 
+  // The back button closes an open phone menu (to its peek). Embeds share
+  // the partner page's history, so they never add to it.
+  useBackDismiss('map-menu', isPhone && isOpen && !isEmbed, () =>
+    setSidebarOpen(false),
+  );
+
+  const handleSheetSnap = useCallback((snap: SheetSnap | 'closed') => {
+    if (snap === 'half' || snap === 'full') {
+      setOpenSnap(snap);
+      setSidebarOpen(true);
+    } else {
+      setSidebarOpen(false);
+    }
+  }, []);
+
   useEffect(() => {
     if (selection?.kind === 'route') setActiveSection('routes');
     if (selection?.kind === 'trail' || selection?.kind === 'area')
@@ -149,7 +192,7 @@ export function MapLegendProvider({
   // Function to handle route selection
   const handleRouteSelect = useCallback(
     (routeId: string) => {
-      select({ kind: 'route', routeId });
+      select({ kind: 'route', routeId }, { isRiderChoice: true });
       closeOnMobile();
     },
     [closeOnMobile, select],
@@ -158,7 +201,7 @@ export function MapLegendProvider({
   // Function to handle trail selection
   const handleTrailSelect = useCallback(
     (trailName: string) => {
-      select({ kind: 'trail', trailName });
+      select({ kind: 'trail', trailName }, { isRiderChoice: true });
       closeOnMobile();
     },
     [closeOnMobile, select],
@@ -317,6 +360,161 @@ export function MapLegendProvider({
     [closeOnMobile],
   );
 
+  // The Casual / MTB switch (or the embed's fixed label) heads both the
+  // desktop drawer and the phone sheet, where it is also the peek.
+  const sectionHeader = (className: string) =>
+    isEmbed ? (
+      /* The host fixes the embed mode, so a compact label replaces tabs. */
+      <div className={className}>
+        <span className={cn('text-sm font-medium', SIDEBAR_COLORS.label)}>
+          {siteConfig.name} ·{' '}
+          {embedOptions.mode === 'mtb' ? 'MTB routes' : 'Casual routes'}
+        </span>
+      </div>
+    ) : (
+      /* Casual / MTB toggle in header */
+      <div className={cn(className, 'justify-center')}>
+        <div
+          className={cn(
+            'flex rounded-full p-1 w-full border',
+            SIDEBAR_COLORS.tabList,
+          )}
+        >
+          {hasRoutesSection && (
+            <button
+              type="button"
+              aria-pressed={activeSection === 'routes'}
+              className={cn(
+                'flex-1 py-1.5 px-4 text-sm font-medium rounded-full transition-colors',
+                activeSection === 'routes'
+                  ? SIDEBAR_COLORS.selectedTab
+                  : SIDEBAR_COLORS.unselectedTab,
+              )}
+              onClick={() => selectTab('routes')}
+            >
+              Casual
+            </button>
+          )}
+          <button
+            type="button"
+            aria-pressed={activeSection === 'trails'}
+            className={cn(
+              'flex-1 py-1.5 px-4 text-sm font-medium rounded-full transition-colors',
+              activeSection === 'trails'
+                ? SIDEBAR_COLORS.selectedTab
+                : SIDEBAR_COLORS.unselectedTab,
+            )}
+            onClick={() => selectTab('trails')}
+          >
+            MTB
+          </button>
+        </div>
+      </div>
+    );
+
+  // The lists don't depend on whether the menu is open, so opening and
+  // closing it (a sheet snap on a phone) re-renders none of them.
+  const sections = useMemo(
+    () => (
+      <div
+        className={cn(
+          'px-4 pt-2',
+          // A phone sheet pads its own bottom for the home indicator.
+          isPhone ? 'pb-4' : 'pb-[calc(1rem+var(--safe-bottom))]',
+        )}
+      >
+        {visibleSection === 'routes' && (
+          <>
+            <BikeRoutes
+              selectedRoute={selectedRoute}
+              onRouteSelect={handleRouteSelect}
+              showAllRoutes={isEmbed}
+            />
+
+            {bikeNetworkUrl && (
+              <BikeNetworkLayer
+                isActive={showBikeNetwork}
+                onToggle={toggleBikeNetworkLayer}
+              />
+            )}
+
+            <MapLayers
+              hasAttractions={hasAttractions}
+              showAttractions={showAttractions}
+              showBikeResources={showBikeResources}
+              showBikeRentals={showBikeRentals}
+              onToggleAttractions={toggleAttractionLayer}
+              onToggleBikeResources={toggleBikeResourcesLayer}
+              onToggleBikeRentals={toggleBikeRentalsLayer}
+            />
+
+            <AttractionsList
+              attractions={attractions}
+              show={showAttractions}
+              onCenterLocation={centerOnLocation}
+            />
+
+            <BikeResourcesList
+              show={showBikeResources}
+              onCenterLocation={centerOnLocation}
+            />
+
+            <BikeRentalList
+              show={showBikeRentals}
+              onCenterLocation={centerOnLocation}
+            />
+          </>
+        )}
+
+        {visibleSection === 'trails' && (
+          <>
+            <MapLayersSection>
+              <ToggleRow
+                icon={faMountain}
+                label="Nationwide trails"
+                isActive={showOsmTrails}
+                onToggle={toggleOsmTrailsLayer}
+              />
+            </MapLayersSection>
+
+            {getMountainBikeTrails().length > 0 && (
+              <MountainBikeTrails
+                selectedTrail={selectedTrail}
+                onTrailSelect={handleTrailSelect}
+                onAreaSelect={handleAreaSelect}
+              />
+            )}
+          </>
+        )}
+
+        {!isEmbed && <InformationSection />}
+      </div>
+    ),
+    [
+      attractions,
+      centerOnLocation,
+      handleAreaSelect,
+      handleRouteSelect,
+      handleTrailSelect,
+      hasAttractions,
+      isEmbed,
+      isPhone,
+      selectedRoute,
+      selectedTrail,
+      showAttractions,
+      showBikeNetwork,
+      showBikeRentals,
+      showBikeResources,
+      showOsmTrails,
+      toggleAttractionLayer,
+      toggleBikeNetworkLayer,
+      toggleBikeRentalsLayer,
+      toggleBikeResourcesLayer,
+      toggleOsmTrailsLayer,
+      visibleSection,
+    ],
+  );
+
   return (
     <>
       {children}
@@ -324,7 +522,7 @@ export function MapLegendProvider({
       {/* Keep the toggle above the sidebar as it slides closed. */}
       <div
         className={cn(
-          'fixed left-4 top-[calc(1rem+env(safe-area-inset-top))]',
+          'fixed left-[calc(1rem+var(--safe-left))] top-[calc(1rem+var(--safe-top))]',
           ridesPanelOpen ? 'z-900' : 'z-960',
         )}
       >
@@ -344,145 +542,54 @@ export function MapLegendProvider({
         </button>
       </div>
 
-      {/* Sidebar - always in DOM but transforms off-screen when closed */}
-      <div
-        id={sidebarId}
-        ref={sidebarRef}
-        inert={!isOpen}
-        className={cn(
-          SIDEBAR_THEME_CLASS,
-          isOpen ? 'translate-x-0' : '-translate-x-full',
-        )}
-      >
-        {isEmbed ? (
-          /* The host fixes the embed mode, so a compact label replaces tabs. */
-          <div className={sidebarHeaderClass}>
-            <span className={cn('text-sm font-medium', SIDEBAR_COLORS.label)}>
-              {siteConfig.name} ·{' '}
-              {embedOptions.mode === 'mtb' ? 'MTB routes' : 'Casual routes'}
-            </span>
-          </div>
-        ) : (
-          /* Casual / MTB toggle in header */
-          <div className={cn(sidebarHeaderClass, 'justify-center')}>
-            <div
-              className={cn(
-                'flex rounded-full p-1 w-full border',
-                SIDEBAR_COLORS.tabList,
-              )}
-            >
-              {hasRoutesSection && (
-                <button
-                  type="button"
-                  aria-pressed={activeSection === 'routes'}
-                  className={cn(
-                    'flex-1 py-1.5 px-4 text-sm font-medium rounded-full transition-colors',
-                    activeSection === 'routes'
-                      ? SIDEBAR_COLORS.selectedTab
-                      : SIDEBAR_COLORS.unselectedTab,
-                  )}
-                  onClick={() => switchTab('routes')}
-                >
-                  Casual
-                </button>
-              )}
-              <button
-                type="button"
-                aria-pressed={activeSection === 'trails'}
-                className={cn(
-                  'flex-1 py-1.5 px-4 text-sm font-medium rounded-full transition-colors',
-                  activeSection === 'trails'
-                    ? SIDEBAR_COLORS.selectedTab
-                    : SIDEBAR_COLORS.unselectedTab,
-                )}
-                onClick={() => switchTab('trails')}
-              >
-                MTB
-              </button>
-            </div>
-          </div>
-        )}
-
+      {isPhone ? (
+        <div ref={sidebarRef} className="contents">
+          <BottomSheet
+            id={sidebarId}
+            label="Map menu"
+            isOpen={bottomSheetFor(layout) === 'menu'}
+            snap={isOpen ? openSnap : 'peek'}
+            snapPoints={MENU_SNAPS}
+            onSnap={handleSheetSnap}
+            header={sectionHeader(phoneHeaderClass)}
+            className={SIDEBAR_SURFACE_CLASS}
+            returnFocusRef={toggleButtonRef}
+          >
+            {sections}
+          </BottomSheet>
+        </div>
+      ) : (
+        /* Sidebar - always in DOM but transforms off-screen when closed */
         <div
+          id={sidebarId}
+          ref={sidebarRef}
+          inert={!isOpen}
           className={cn(
-            'overflow-y-auto flex-1 min-h-0',
-            SIDEBAR_COLORS.contentBorder,
+            SIDEBAR_THEME_CLASS,
+            isOpen ? 'translate-x-0' : '-translate-x-full',
           )}
         >
-          <div className="px-4 pb-4 pt-2">
-            {visibleSection === 'routes' && (
-              <>
-                <BikeRoutes
-                  selectedRoute={selectedRoute}
-                  onRouteSelect={handleRouteSelect}
-                  showAllRoutes={isEmbed}
-                />
+          {sectionHeader(sidebarHeaderClass)}
 
-                {bikeNetworkUrl && (
-                  <BikeNetworkLayer
-                    isActive={showBikeNetwork}
-                    onToggle={toggleBikeNetworkLayer}
-                  />
-                )}
-
-                <MapLayers
-                  hasAttractions={hasAttractions}
-                  showAttractions={showAttractions}
-                  showBikeResources={showBikeResources}
-                  showBikeRentals={showBikeRentals}
-                  onToggleAttractions={toggleAttractionLayer}
-                  onToggleBikeResources={toggleBikeResourcesLayer}
-                  onToggleBikeRentals={toggleBikeRentalsLayer}
-                />
-
-                <AttractionsList
-                  attractions={attractions}
-                  show={showAttractions}
-                  onCenterLocation={centerOnLocation}
-                />
-
-                <BikeResourcesList
-                  show={showBikeResources}
-                  onCenterLocation={centerOnLocation}
-                />
-
-                <BikeRentalList
-                  show={showBikeRentals}
-                  onCenterLocation={centerOnLocation}
-                />
-              </>
+          <div
+            className={cn(
+              'overflow-y-auto flex-1 min-h-0',
+              SIDEBAR_COLORS.contentBorder,
             )}
-
-            {visibleSection === 'trails' && (
-              <>
-                <MapLayersSection>
-                  <ToggleRow
-                    icon={faMountain}
-                    label="Nationwide trails"
-                    isActive={showOsmTrails}
-                    onToggle={toggleOsmTrailsLayer}
-                  />
-                </MapLayersSection>
-
-                {getMountainBikeTrails().length > 0 && (
-                  <MountainBikeTrails
-                    selectedTrail={selectedTrail}
-                    onTrailSelect={handleTrailSelect}
-                    onAreaSelect={handleAreaSelect}
-                  />
-                )}
-              </>
-            )}
-
-            {!isEmbed && <InformationSection />}
+          >
+            {sections}
           </div>
         </div>
-      </div>
+      )}
     </>
   );
 }
 
+const MENU_SNAPS: readonly SheetSnap[] = ['peek', 'half', 'full'];
+
+const phoneHeaderClass = cn('flex items-center px-4 pb-3 pt-1');
+
 const sidebarHeaderClass = cn(
-  'flex items-center py-[17px] px-4 pl-[68px] pb-3 border-b pt-[calc(17px+env(safe-area-inset-top))]',
+  'flex items-center py-[17px] px-4 pl-[68px] pb-3 border-b pt-[calc(17px+var(--safe-top))]',
   SIDEBAR_COLORS.header,
 );

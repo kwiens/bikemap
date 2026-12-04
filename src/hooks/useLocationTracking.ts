@@ -17,6 +17,8 @@ import { MAP_EVENTS, dispatchMapEvent } from '@/events';
 import { usePlatform } from '@/platform/context';
 import type { PositionFix, Unsubscribe } from '@/platform/types';
 import { HeadingSmoother, type GpsReading } from '@/utils/compass';
+import { prefersReducedMotion } from '@/utils/reduced-motion';
+import { getSheetInset, onSheetInsetChange } from '@/utils/sheet-inset';
 
 // jumpTo (no animation) so the map is never mid-flight, which would block
 // route-layer tap events.
@@ -31,6 +33,11 @@ const COLD_START_FIX = {
   maximumAgeMs: 60_000,
   timeoutMs: 5_000,
 };
+// A sheet that settles at a new height while following re-centres the rider
+// after this delay, once the map has had its chance to re-fit a selection
+// for the same settle (Map.tsx, on the next frame) and take the camera.
+const SHEET_RECENTER_DELAY_MS = 100;
+const SHEET_RECENTER_MS = 300;
 
 interface UseLocationTrackingOptions {
   map: RefObject<mapboxgl.Map | null>;
@@ -117,6 +124,7 @@ export function useLocationTracking({
         flyToNextFix.current = false;
         currentMap.flyTo({
           center: [fix.lng, fix.lat],
+          ...sheetPadding(),
           essential: true,
           duration: 1000,
         });
@@ -201,8 +209,13 @@ export function useLocationTracking({
         if (diff < MIN_BEARING_CHANGE_DEG) return;
       }
       compassHeading.current = smoothed;
+      // Above a phone sheet the rider is not at the centre of the screen, so
+      // turn the map around the rider rather than swing them around it.
+      const around =
+        getSheetInset() > 0 ? marker.current?.getLngLat() : undefined;
       map.current?.easeTo({
         bearing: smoothed,
+        ...(around && { around }),
         duration: 50,
         easing: (t) => t,
       });
@@ -220,6 +233,7 @@ export function useLocationTracking({
           const { lng, lat } = marker.current.getLngLat();
           currentMap.flyTo({
             center: [lng, lat],
+            ...sheetPadding(),
             essential: true,
             duration: 1000,
           });
@@ -247,7 +261,10 @@ export function useLocationTracking({
           if (liveMap.isMoving() || liveMap.isZooming()) return;
           if (Date.now() < pauseRecenterUntil.current) return;
           const { lng, lat } = marker.current.getLngLat();
-          const camera: mapboxgl.CameraOptions = { center: [lng, lat] };
+          const camera: mapboxgl.CameraOptions = {
+            center: [lng, lat],
+            ...sheetPadding(),
+          };
           if (compassHeading.current !== null) {
             camera.bearing = compassHeading.current;
           }
@@ -296,6 +313,39 @@ export function useLocationTracking({
     }
   }, [heading, setTracking, startCompass]);
 
+  // Follow a phone sheet that settles at a new height: ease the rider back
+  // to the middle of what is still visible, unless something else has the
+  // camera (a gesture, a selection fit, a fly-to).
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const recenter = () => {
+      timer = null;
+      const liveMap = map.current;
+      if (!isTrackingRef.current || !liveMap || !marker.current) return;
+      if (liveMap.isMoving() || Date.now() < pauseRecenterUntil.current) {
+        return;
+      }
+      const { lng, lat } = marker.current.getLngLat();
+      liveMap.easeTo({
+        center: [lng, lat],
+        ...(compassHeading.current !== null && {
+          bearing: compassHeading.current,
+        }),
+        padding: { top: 0, right: 0, left: 0, bottom: getSheetInset() },
+        retainPadding: false,
+        duration: prefersReducedMotion() ? 0 : SHEET_RECENTER_MS,
+      });
+    };
+    const unsubscribe = onSheetInsetChange(() => {
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(recenter, SHEET_RECENTER_DELAY_MS);
+    });
+    return () => {
+      unsubscribe();
+      if (timer) clearTimeout(timer);
+    };
+  }, [map, pauseRecenterUntil]);
+
   // Teardown with the map.
   useEffect(() => {
     return () => {
@@ -322,5 +372,23 @@ export function useLocationTracking({
     cycleMode,
     exitCompassMode: stopCompass,
     syncAccuracyCircle,
+  };
+}
+
+/**
+ * Camera padding that centres the rider in the part of the map a phone
+ * bottom sheet leaves visible. Not retained as the map's padding: the sheet
+ * moves on its own, and a retained padding would go stale. No sheet (a wider
+ * viewport) adds nothing, so those camera calls are unchanged.
+ */
+function sheetPadding(): Pick<
+  mapboxgl.CameraOptions,
+  'padding' | 'retainPadding'
+> {
+  const insetPx = getSheetInset();
+  if (insetPx <= 0) return {};
+  return {
+    padding: { top: 0, right: 0, left: 0, bottom: insetPx },
+    retainPadding: false,
   };
 }

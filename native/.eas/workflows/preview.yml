@@ -1,0 +1,79 @@
+# Ship the current code to preview builds (Bike Chatt), started by hand:
+#
+#   eas workflow:run .eas/workflows/preview.yml
+#
+# If a preview build with identical native code already exists, only the
+# JavaScript is published, as an update on the `preview` channel. Otherwise
+# that platform gets a new build. Builds count against the plan's monthly
+# quota, which is why nothing here runs on push.
+#
+# APP_VARIANT must match the build profile's (eas.json) in every job: it is
+# part of the app config, and so of the fingerprint an update is matched on.
+
+name: Preview
+
+on:
+  workflow_dispatch: {}
+
+jobs:
+  fingerprint:
+    type: fingerprint
+    environment: preview
+    env:
+      APP_VARIANT: preview
+
+  get_android_build:
+    type: get-build
+    needs: [fingerprint]
+    params:
+      platform: android
+      profile: preview
+      fingerprint_hash: ${{ needs.fingerprint.outputs.android_fingerprint_hash }}
+
+  get_ios_build:
+    type: get-build
+    needs: [fingerprint]
+    params:
+      platform: ios
+      profile: preview
+      fingerprint_hash: ${{ needs.fingerprint.outputs.ios_fingerprint_hash }}
+
+  build_android:
+    type: build
+    needs: [get_android_build]
+    if: ${{ !needs.get_android_build.outputs.build_id }}
+    params:
+      platform: android
+      profile: preview
+
+  build_ios:
+    type: build
+    needs: [get_ios_build]
+    if: ${{ !needs.get_ios_build.outputs.build_id }}
+    params:
+      platform: ios
+      profile: preview
+      # Picks up iPhones registered since the last build (eas device:create).
+      refresh_ad_hoc_provisioning_profile: true
+
+  update_android:
+    type: update
+    needs: [get_android_build]
+    if: ${{ needs.get_android_build.outputs.build_id }}
+    environment: preview
+    env:
+      APP_VARIANT: preview
+    params:
+      platform: android
+      channel: preview
+
+  update_ios:
+    type: update
+    needs: [get_ios_build]
+    if: ${{ needs.get_ios_build.outputs.build_id }}
+    environment: preview
+    env:
+      APP_VARIANT: preview
+    params:
+      platform: ios
+      channel: preview

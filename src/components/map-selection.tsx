@@ -9,6 +9,8 @@ import {
 } from 'react';
 import type { ElevationProfile } from '@/data/mountain-bike-trails';
 import type { RecordedRide } from '@/data/ride';
+import { usePlatform } from '@/platform/context';
+import type { HapticsService, RideStoreService } from '@/platform/types';
 
 type OsmSelection = {
   kind: 'osm';
@@ -21,12 +23,19 @@ export type MapSelection =
   | { kind: 'trail'; trailName: string; autoDetected?: boolean }
   | { kind: 'area'; areaName: string }
   | OsmSelection
-  | { kind: 'ride'; rideId: string; ride: RecordedRide | null }
+  /** `isImported`: a GPX handed to the app, shown but not saved yet. */
+  | {
+      kind: 'ride';
+      rideId: string;
+      ride: RecordedRide | null;
+      isImported?: boolean;
+    }
   | null;
 
 /** The active selection is shared by the map and its UI for one page mount. */
 export function MapSelectionProvider({ children }: { children: ReactNode }) {
-  const [store] = useState(createMapSelection);
+  const { rides, haptics } = usePlatform();
+  const [store] = useState(() => createMapSelection(rides, haptics));
   return (
     <MapSelectionContext.Provider value={store}>
       {children}
@@ -49,7 +58,14 @@ function emptySelection(): MapSelection {
   return null;
 }
 
-function createMapSelection() {
+export interface SelectOptions {
+  /** The rider tapped it (on the map or in the sidebar). Plays the app's
+   *  selection haptic for a route or trail; a deep link or an auto-detected
+   *  trail selects silently. */
+  isRiderChoice?: boolean;
+}
+
+function createMapSelection(rides: RideStoreService, haptics: HapticsService) {
   let current: MapSelection = null;
   const listeners = new Set<() => void>();
 
@@ -67,20 +83,38 @@ function createMapSelection() {
         listeners.delete(listener);
       };
     },
-    select(selection: Exclude<MapSelection, OsmSelection | { kind: 'ride' }>) {
+    select(
+      selection: Exclude<MapSelection, OsmSelection | { kind: 'ride' }>,
+      { isRiderChoice = false }: SelectOptions = {},
+    ) {
       set(selection);
+      if (
+        isRiderChoice &&
+        (selection?.kind === 'route' || selection?.kind === 'trail')
+      ) {
+        haptics.play('selection');
+      }
     },
     async selectRide(rideId: string) {
       const pending = { kind: 'ride', rideId, ride: null } as const;
       set(pending);
       try {
-        const { loadRide } = await import('@/utils/ride-storage');
-        if (current !== pending) return;
-        const ride = await loadRide(rideId);
+        const ride = await rides.load(rideId);
         if (current === pending) set(ride ? { ...pending, ride } : null);
       } catch (error) {
         if (current === pending) set(null);
         console.error('Failed to load ride:', error);
+      }
+    },
+    /** Show a ride that is not in the store: an imported GPX. */
+    showImportedRide(ride: RecordedRide) {
+      set({ kind: 'ride', rideId: ride.id, ride, isImported: true });
+    },
+    /** The imported ride on screen was saved as `ride`. */
+    showSavedRide(ride: RecordedRide) {
+      const active = current;
+      if (active?.kind === 'ride' && active.rideId === ride.id) {
+        set({ kind: 'ride', rideId: ride.id, ride });
       }
     },
     async selectOsmTrail(
@@ -89,6 +123,8 @@ function createMapSelection() {
     ) {
       const pending = { kind: 'osm', lines, profile: null } as const;
       set(pending);
+      // Only ever a tap on the nationwide trails layer.
+      haptics.play('selection');
       const profile = await Promise.resolve()
         .then(loadProfile)
         .catch(() => null);

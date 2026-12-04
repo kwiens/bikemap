@@ -1,0 +1,40 @@
+# What `eas build` uploads (read from the repository root). When this file
+# exists EAS ignores every .gitignore, so it is an allowlist: the Expo app in
+# native/ plus the one web-app directory it imports, src/platform/ (the
+# bridge protocol, through the `@bikemap/platform` alias in
+# native/metro.config.js). Everything else is the web app, about 45 MB of it
+# map data, and the build never reads it.
+
+# No trailing slashes on the re-includes: EAS also filters with a matcher
+# that sees `native`, not `native/`, and would leave the directory out.
+/*
+!/native
+!/src
+/src/*
+!/src/platform
+
+# The app's own ignores, which this file replaces (native/.gitignore).
+# Directories without trailing slashes, for the same reason as above.
+node_modules
+native/.expo
+native/dist
+native/web-build
+native/ios
+native/android
+native/expo-env.d.ts
+native/.kotlin
+*.orig.*
+*.jks
+*.p8
+*.p12
+*.key
+*.pem
+*.mobileprovision
+.metro-health-check*
+.env*.local
+*.tsbuildinfo
+.DS_Store
+
+# Tests are not part of the build.
+*.test.ts
+*.test.tsx

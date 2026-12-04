@@ -1,6 +1,10 @@
 # Plan: De-Mapboxing Open Bike Map
 
 - **Status:** Proposed — plan only, nothing here is built yet
+- **Partly replaced (2026-12-03):** the basemap, terrain and geocoding
+  choices below are superseded by [offline-basemap.md](offline-basemap.md):
+  per-city Protomaps extracts, Mapterhorn terrain, and no geocoder. The
+  library swap, overlay data, and phases 0 and 5 still stand.
 - **Date:** 2026-08-14
 - **Relates to:** ADR-0001 (PR #100), which flagged that `mapbox-gl` v3 is not
   free software and named MapLibre as needing its own decision. This is that
@@ -64,6 +68,9 @@ Drop-in for our API surface. The mechanical delta:
 
 ### Basemap — OpenFreeMap default, PMTiles for self-hosters
 
+> Replaced by [offline-basemap.md](offline-basemap.md#tile-source): a
+> per-city PMTiles extract is the default, because it can be saved offline.
+
 - **Default: OpenFreeMap** (`https://tiles.openfreemap.org/styles/liberty`).
   Free hosted OpenMapTiles-schema vector tiles, no API key, no account, no
   usage cap, funded/donated infra. A fork gets a working worldwide basemap
@@ -110,6 +117,9 @@ Remaining work:
 
 ### Terrain — AWS Terrain Tiles (Terrarium)
 
+> Replaced by [offline-basemap.md](offline-basemap.md): Mapterhorn (also
+> Terrarium-encoded, current data, PMTiles extracts).
+
 `s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png` — the
 Mapzen-lineage DEM on AWS Open Data. Free, no token, no usage agreement.
 
@@ -128,6 +138,9 @@ Mapzen-lineage DEM on AWS Open Data. Free, no token, no usage agreement.
   script, not in review eyeballs.
 
 ### Geocoding — Nominatim
+
+> Replaced by [offline-basemap.md](offline-basemap.md): the geocoder is only
+> a fallback nothing reaches, so it is deleted rather than replaced.
 
 One call site, low volume (address search box). Public Nominatim with a
 proper `User-Agent` and its 1 req/s policy is adequate; Photon

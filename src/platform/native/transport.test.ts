@@ -6,6 +6,7 @@ import {
   createReactNativeWebViewTransport,
   detectNativeHost,
   isInsideNativeShell,
+  postToShell,
 } from './transport';
 
 type HostGlobals = {
@@ -130,5 +131,37 @@ describe('createReactNativeWebViewTransport', () => {
       JSON.stringify(reading),
     );
     expect(seen).toHaveLength(3);
+  });
+});
+
+describe('postToShell', () => {
+  afterEach(() => {
+    delete w.ReactNativeWebView;
+    delete w.__bikemapNative;
+  });
+
+  it('is false in a plain browser', () => {
+    expect(postToShell({ type: 'page/ready' })).toBe(false);
+  });
+
+  it('posts to any shell, even one whose host info is incompatible', () => {
+    const postMessage = vi.fn();
+    w.ReactNativeWebView = { postMessage };
+    w.__bikemapNative = { protocolVersion: 0 };
+    expect(postToShell({ type: 'page/ready' })).toBe(true);
+    expect(JSON.parse(postMessage.mock.calls[0][0])).toEqual({
+      source: 'bikemap',
+      v: PROTOCOL_VERSION,
+      type: 'page/ready',
+    });
+  });
+
+  it('is false when the channel throws', () => {
+    w.ReactNativeWebView = {
+      postMessage: () => {
+        throw new Error('gone');
+      },
+    };
+    expect(postToShell({ type: 'page/ready' })).toBe(false);
   });
 });
