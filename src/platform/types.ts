@@ -165,6 +165,10 @@ export interface RecordingSnapshot {
 export interface RecordedFixBatch {
   recordingId: string;
   firstSeq: number;
+  /** The host holds no fix numbered after this and before `firstSeq`, so a
+   *  number skipped up to here is a hole in its journal, not a lost
+   *  delivery. Absent: `firstSeq - 1`, and any skipped number was lost. */
+  afterSeq?: number;
   fixes: ReadonlyArray<PositionFix | null>;
 }
 
@@ -190,10 +194,11 @@ export interface RecordingService {
   sync(): Promise<RecordingSnapshot | null>;
   /**
    * Have the host send every stored fix after `afterSeq` through `onFixes`.
-   * Resolves once they have all been delivered, with the last sequence
-   * number sent, or null when the host no longer has the recording or went
-   * quiet (no batch and no answer for a while; a slow, long replay is not
-   * cut off).
+   * Resolves once they have all been sent, with the last sequence number
+   * sent, or null when the host answered that it no longer has the
+   * recording. Rejects when the host went quiet (no batch and no answer for
+   * a while; a slow, long replay is not cut off) or could not be asked: its
+   * copy may still hold fixes the page lacks.
    */
   replay(recordingId: string, afterSeq: number): Promise<number | null>;
   onFixes(handler: (batch: RecordedFixBatch) => void): Unsubscribe;

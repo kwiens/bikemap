@@ -453,6 +453,24 @@ describe('recording events', () => {
     });
   });
 
+  it('keeps the number a batch follows on from, dropping a bad one', () => {
+    const batch = {
+      type: 'recording/fixes',
+      recordingId: 'ride-1',
+      firstSeq: 7,
+      fixes: [FIX],
+    };
+    expect(event({ ...batch, afterSeq: 4 })).toEqual({
+      ...batch,
+      afterSeq: 4,
+    });
+    // Not before the batch it introduces: treated as absent, so skipped
+    // numbers count as lost and are asked for again.
+    for (const afterSeq of [7, 9, -1, 4.5, '4']) {
+      expect(event({ ...batch, afterSeq })).toEqual(batch);
+    }
+  });
+
   it('drops a malformed batch envelope', () => {
     for (const body of [
       { recordingId: 'ride-1', firstSeq: 0, fixes: [FIX] },

@@ -25,6 +25,7 @@ function createMockHook() {
     isRecording: false,
     isPaused: false,
     hasRecovery: false,
+    isRestored: true,
     elapsedTime: 0,
     liveDistance: 0,
     liveElevationGain: 0,
@@ -267,6 +268,16 @@ describe('RidesPanel', () => {
     await act(async () => finishRecovery({ id: 'old-ride' }));
     expect(mockHook.startRecording).toHaveBeenCalledTimes(1);
     expect(record).toBeEnabled();
+  });
+
+  it('keeps Record unavailable until the recorder has checked for an unfinished ride', () => {
+    mockHook.isRestored = false;
+    render(<RidesPanel />);
+    openPanel();
+    const record = screen.getByText('Record a Ride').closest('button')!;
+    expect(record).toBeDisabled();
+    fireEvent.click(record);
+    expect(mockHook.startRecording).not.toHaveBeenCalled();
   });
 
   it('does not start a recording while Save it is recovering the old ride', async () => {

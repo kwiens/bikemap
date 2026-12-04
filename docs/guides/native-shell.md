@@ -270,13 +270,13 @@ holds a watch too, before a ride and after it ends.
 | `{ type: "recording/pause", recordingId, at }` / `{ type: "recording/resume", recordingId, at }` | Manual pause boundaries, Unix ms. The host stores no fix whose own timestamp falls inside a pause. Auto-pause stays the page's: it is derived from the fixes' speeds. |
 | `{ type: "recording/stop", recordingId }` | The ride ended (saved, too short, or abandoned after a failure). Sent only once the page holds every point it needs. The host stops its task and deletes what it stored. |
 | `{ type: "recording/ack", recordingId, throughSeq }` | The page has saved (IndexedDB checkpoint) every fix through `throughSeq`. The host may drop them. |
-| `{ type: "recording/sync", requestId }` | What recording does the host have open? Sent once on load. |
+| `{ type: "recording/sync", requestId }` | What recording does the host have open? Sent once on load. Record stays unavailable until it is answered, so a new ride never overwrites the checkpoint of one still to be adopted or collected. |
 | `{ type: "recording/replay", requestId, recordingId, afterSeq }` | Send every stored fix after `afterSeq`, then `recording/replayed`. |
 
 | Host → page | Meaning |
 |---|---|
 | `{ type: "recording/state", requestId, recording }` | Answers `start` and `sync`. `recording` is null when none is open (or a start was cancelled), else `{ recordingId, status, mode, startedAt, lastSeq, ackedSeq, pauses, isTruncated }`: `status` is `recording`, `paused` or `interrupted` (the app was killed and the host no longer records it), `mode` is `background` or `foreground`, `pauses` is a list of `{ startedAt, endedAt }` with `endedAt` null while a pause lasts. |
-| `{ type: "recording/fixes", recordingId, firstSeq, fixes }` | Consecutive stored fixes: `fixes[i]` has sequence number `firstSeq + i`. Each keeps its original `timestamp`. At most 500 per message. |
+| `{ type: "recording/fixes", recordingId, firstSeq, afterSeq?, fixes }` | Consecutive stored fixes: `fixes[i]` has sequence number `firstSeq + i`. Each keeps its original `timestamp`. At most 500 per message. `afterSeq` is the number the batch follows on from: the host holds no fix numbered between it and `firstSeq` (a garbled journal line, or fixes already acknowledged). Without it, the page treats any skipped number as lost in delivery. |
 | `{ type: "recording/replayed", requestId, recordingId, throughSeq, isOpen }` | A replay is complete: every fix through `throughSeq` was sent before this message. `isOpen: false` when the host no longer has the recording. |
 
 **Modes.** `background`: the host's stored fixes are the ride; the page keeps
@@ -298,23 +298,33 @@ the task, because nobody is collecting them).
 **Delivery.** While the app is in the foreground the host streams new fixes
 as they are stored. In the background it streams nothing (a suspended
 WebView would queue every call) and sends the backlog when the app returns.
-The page applies a fix once per sequence number. A batch that skips numbers
-means one was lost in delivery, and the page asks for a `replay` from the
-last number it applied. A replay may start later than asked when the host
-has already dropped acknowledged fixes. Batches that skip numbers while a
-replay is running wait for it: the live ones are in the replay too, and the
-page applies whatever the replay did not cover once it answers. Every ten seconds the page saves a
-checkpoint that records the last sequence number it applied, then
-acknowledges that number, so an acknowledged fix is always on disk on one
-side or the other.
+The page applies a fix once per sequence number, and only in order: a batch
+must follow on from the last number the page applied, directly or across
+numbers its `afterSeq` says the host does not have. Any other batch means
+one was lost in delivery, and the page asks for a `replay` from the last
+number it applied. A replay may start later than asked when the host has
+already dropped acknowledged fixes; its first batch's `afterSeq` says so.
+Batches that skip numbers while a replay is running wait for it: the live
+ones are in the replay too. Once the replay answers, the page applies those
+that now follow on; if a number up to `throughSeq` is still missing, it
+replays again (up to three times in all) and otherwise leaves the rest on
+the host. Every ten seconds the page saves a checkpoint that records the
+last sequence number it applied, then acknowledges that number, so an
+acknowledged fix is always on disk on one side or the other, and a fix that
+never arrived is never acknowledged.
 
 **Lifecycle.** A recording outlives the page and the host's WebView: a
 reload or a killed web process does not end it, only `recording/stop` does.
 On load the page sends `recording/sync`. If the host has a recording open,
-the page adopts it: it restores the checkpoint when the ids match, replays
-from that checkpoint's sequence number, and only then applies a manual pause
-the host reports (the replay may carry fixes from before it). Finish replays
-once more before saving, then stops the host.
+the page adopts it: it restores the checkpoint when the ids match, takes
+up the host's finished manual pauses (paused time the checkpoint does not
+hold yet, and a track break at each, by fix timestamp), replays from that
+checkpoint's sequence number, and only then applies a manual pause still
+open (the replay may carry fixes from before it). Finish replays once more
+before saving, then stops the host. A Finish whose replay the host never
+answers stops nothing: the ride carries on and Finish can be tried again.
+A ride that ends on a GPS failure stops the host only once its checkpoint
+is saved.
 
 The app asks only for "while using" location. A ride started in the
 foreground keeps its updates with the screen off through the `location`

@@ -183,9 +183,12 @@ export function createRecordingController(
 
   /** Send `fixesAfter(afterSeq)` in batches; returns the last seq sent. A
    *  batch carries only its first number, so it never spans a hole in the
-   *  numbering (a garbled line the journal skipped on load). */
+   *  numbering (a garbled line the journal skipped on load). Each names the
+   *  number it follows on from: the page can then tell such a hole, or
+   *  fixes already dropped as acknowledged, from a batch lost on the way. */
   function sendFixes(recordingId: string, afterSeq: number): number {
     const fixes = journal.fixesAfter(afterSeq);
+    let previousSeq = afterSeq;
     // Bounded by the fixes: each pass sends at least one.
     let start = 0;
     while (start < fixes.length) {
@@ -202,8 +205,10 @@ export function createRecordingController(
         type: 'recording/fixes',
         recordingId,
         firstSeq: batch[0].seq,
+        afterSeq: previousSeq,
         fixes: batch.map((stored) => stored.fix),
       });
+      previousSeq = batch[batch.length - 1].seq;
       start = end;
     }
     return fixes.length > 0 ? fixes[fixes.length - 1].seq : afterSeq;

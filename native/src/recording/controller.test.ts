@@ -379,6 +379,8 @@ describe('streaming and replay', () => {
     });
     await tick();
     expect(h.receivedSeqs()).toEqual([3]);
+    // The acknowledged ones are not lost on the way: the page may go on.
+    expect(h.ofType('recording/fixes')[0].afterSeq).toBe(0);
   });
 
   it('says a replayed recording is gone when it is', async () => {
@@ -580,6 +582,9 @@ describe('recover', () => {
     await tick();
     expect(h.ofType('recording/fixes').map((b) => b.firstSeq)).toEqual([1, 3]);
     expect(h.receivedSeqs()).toEqual([1, 3, 4]);
+    // Each says what it follows on from, so the page knows 2 is not lost
+    // on the way but gone, and does not wait for it.
+    expect(h.ofType('recording/fixes').map((b) => b.afterSeq)).toEqual([0, 1]);
   });
 
   it('keeps answering after a journal write fails', async () => {

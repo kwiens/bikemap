@@ -1,7 +1,7 @@
 /** @vitest-environment jsdom */
 
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import type { PositionFix } from '../types';
+import type { PositionFix, RecordedFixBatch } from '../types';
 import { PROTOCOL_VERSION, type HostCommand, type PageEvent } from './protocol';
 import { createNativePlatform } from './services';
 import type { BridgeTransport } from './transport';
@@ -359,9 +359,14 @@ describe('native recording service', () => {
     const { recording } = createNativePlatform(RECORDING, bridge.transport);
     const replayed = recording.replay('ride-1', 0);
     let isSettled = false;
-    void replayed.then(() => {
-      isSettled = true;
-    });
+    void replayed.then(
+      () => {
+        isSettled = true;
+      },
+      () => {
+        isSettled = true;
+      },
+    );
     // Ten batches, 10 s apart: 100 s in all, never 15 s without progress.
     for (let seq = 1; seq <= 10; seq++) {
       await vi.advanceTimersByTimeAsync(10_000);
@@ -380,15 +385,18 @@ describe('native recording service', () => {
       firstSeq: 1,
       fixes: [FIX],
     });
+    const failure = expect(replayed).rejects.toThrow();
     await vi.advanceTimersByTimeAsync(15_000);
-    await expect(replayed).resolves.toBeNull();
+    // Rejected, not null: null says the host has nothing left, and Finish
+    // would then delete what it still holds.
+    await failure;
   });
 
   it('delivers replayed batches before resolving with the last sequence number', async () => {
     const bridge = fakeTransport();
     const { recording } = createNativePlatform(RECORDING, bridge.transport);
-    const batches: number[] = [];
-    recording.onFixes((batch) => batches.push(batch.firstSeq));
+    const batches: RecordedFixBatch[] = [];
+    recording.onFixes((batch) => batches.push(batch));
     const replayed = recording.replay('ride-1', 2);
     expect(bridge.sent[0]).toEqual({
       type: 'recording/replay',
@@ -403,16 +411,26 @@ describe('native recording service', () => {
       fixes: [FIX],
     });
     bridge.emit({
+      type: 'recording/fixes',
+      recordingId: 'ride-1',
+      firstSeq: 5,
+      afterSeq: 3,
+      fixes: [FIX],
+    });
+    bridge.emit({
       type: 'recording/replayed',
       requestId: 1,
       recordingId: 'ride-1',
-      throughSeq: 3,
+      throughSeq: 5,
       isOpen: true,
     });
-    await expect(replayed).resolves.toBe(3);
-    expect(batches).toEqual([3]);
+    await expect(replayed).resolves.toBe(5);
+    expect(batches).toEqual([
+      { recordingId: 'ride-1', firstSeq: 3, fixes: [FIX] },
+      { recordingId: 'ride-1', firstSeq: 5, afterSeq: 3, fixes: [FIX] },
+    ]);
 
-    const gone = recording.replay('ride-1', 3);
+    const gone = recording.replay('ride-1', 5);
     bridge.emit({
       type: 'recording/replayed',
       requestId: 2,
@@ -432,7 +450,7 @@ describe('native recording service', () => {
     });
     await expect(recording.start('ride-1', 1)).resolves.toBe('foreground');
     await expect(recording.sync()).resolves.toBeNull();
-    await expect(recording.replay('ride-1', 0)).resolves.toBeNull();
+    await expect(recording.replay('ride-1', 0)).rejects.toThrow();
     expect(() => recording.stop('ride-1')).not.toThrow();
   });
 });

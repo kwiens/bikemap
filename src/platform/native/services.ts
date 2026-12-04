@@ -284,6 +284,9 @@ function createNativeShare(transport: BridgeTransport): ShareService {
 // timeout is for a host that has gone quiet, not a slow one: every batch of
 // the replayed recording restarts it, so a long backlog is never cut off.
 const REPLAY_TIMEOUT_MS = 15_000;
+// A replay that ended without the host's answer, told apart from the host
+// answering that it no longer has the recording.
+const NO_ANSWER = Symbol('no answer');
 
 function createNativeRecording(transport: BridgeTransport): RecordingService {
   let nextRequestId = 1;
@@ -384,7 +387,7 @@ function createNativeRecording(transport: BridgeTransport): RecordingService {
       );
     },
     replay(recordingId, afterSeq) {
-      return request<number | null>(
+      return request<number | null | typeof NO_ANSWER>(
         (requestId) => ({
           type: 'recording/replay',
           requestId,
@@ -397,11 +400,18 @@ function createNativeRecording(transport: BridgeTransport): RecordingService {
               ? event.throughSeq
               : null
             : undefined,
-        null,
+        NO_ANSWER,
         REPLAY_TIMEOUT_MS,
         (event) =>
           event.type === 'recording/fixes' && event.recordingId === recordingId,
-      );
+      ).then((answer) => {
+        // Not null: that would tell Finish the host has nothing left, and
+        // Finish would then stop the host and delete what it still holds.
+        if (answer === NO_ANSWER) {
+          throw new Error('The host did not finish the replay');
+        }
+        return answer;
+      });
     },
     onFixes(handler: (batch: RecordedFixBatch) => void) {
       return transport.onEvent((event) => {
@@ -409,6 +419,7 @@ function createNativeRecording(transport: BridgeTransport): RecordingService {
         handler({
           recordingId: event.recordingId,
           firstSeq: event.firstSeq,
+          ...(event.afterSeq !== undefined && { afterSeq: event.afterSeq }),
           fixes: event.fixes,
         });
       });

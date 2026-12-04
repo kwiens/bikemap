@@ -188,6 +188,11 @@ export interface InProgressRide {
   points: import('../data/ride').RidePoint[];
   /** Paused time so far, so an adopted ride's clock picks up where it was. */
   pausedMs?: number;
+  /** Unix ms. A manual pause that ended by then is in `pausedMs`. */
+  savedAt?: number;
+  /** The id the finished ride is saved under, so saving it again after a
+   *  crash replaces the first save instead of adding a second ride. */
+  rideId?: string;
   /** Set when the native host also records this ride in the background:
    *  its id there, and the last of its stored fixes these points include. */
   recordingId?: string;

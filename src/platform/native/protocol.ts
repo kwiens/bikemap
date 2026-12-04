@@ -181,11 +181,14 @@ export type PageEvent =
   /**
    * Consecutive stored fixes: `fixes[i]` has sequence number `firstSeq + i`.
    * A fix the page cannot parse decodes as null; its number is still used.
+   * `afterSeq` (optional): the host holds nothing numbered between it and
+   * `firstSeq`, so the page may apply the batch past those numbers.
    */
   | {
       type: 'recording/fixes';
       recordingId: string;
       firstSeq: number;
+      afterSeq?: number;
       fixes: Array<PositionFix | null>;
     }
   /** A replay is complete: every stored fix through `throughSeq` was sent
@@ -624,7 +627,7 @@ function parseEvent(message: Dict): PageEvent | null {
       return { type: 'recording/state', requestId, recording };
     }
     case 'recording/fixes': {
-      const { recordingId, firstSeq } = message;
+      const { recordingId, firstSeq, afterSeq } = message;
       if (
         !isRecordingId(recordingId) ||
         !isSeq(firstSeq) ||
@@ -633,10 +636,14 @@ function parseEvent(message: Dict): PageEvent | null {
       ) {
         return null;
       }
+      // A bad `afterSeq` is dropped, not the batch: without it the page
+      // treats skipped numbers as lost and asks for them again.
+      const hasAfterSeq = isSeq(afterSeq) && afterSeq < firstSeq;
       return {
         type: 'recording/fixes',
         recordingId,
         firstSeq,
+        ...(hasAfterSeq && { afterSeq }),
         fixes: message.fixes.map(parseFix),
       };
     }

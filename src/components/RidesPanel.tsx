@@ -301,7 +301,9 @@ export function RidesPanel() {
       type="button"
       className="w-full flex items-center gap-2 py-5 px-3.5 border border-gray-200 rounded-lg bg-white cursor-pointer text-[15px] font-medium text-gray-700 transition-colors hover:bg-gray-50"
       onClick={handleRecordClick}
-      disabled={isRideActionPending}
+      // Until the recorder has checked for an unfinished ride: one it finds
+      // would otherwise lose its checkpoint to the new ride's.
+      disabled={isRideActionPending || !isRestored}
     >
       <div className="w-3 h-3 rounded-full bg-red-500 shrink-0" />
       <span>Record a Ride</span>
