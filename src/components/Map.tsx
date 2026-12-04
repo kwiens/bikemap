@@ -91,6 +91,7 @@ import {
 } from '@/events';
 import { useMapEvent } from '@/hooks/useMapEvent';
 import { clearMapReady, onMapReady, setMapReady } from '@/utils/map-ready';
+import { takeLaunchAction } from '@/utils/launch-action';
 import { fetchRouteCollection, runtimeRouteIds } from '@/utils/route-source';
 
 // Ride recording is unreachable in embed mode, and its subtree (history, GPX,
@@ -201,6 +202,18 @@ const MapboxMap = memo(function MapboxMap({
     recordingOwnsTrackingRef.current = false;
     return tracking.cycleMode();
   };
+
+  // The "Trails near me" home-screen shortcut: follow the rider, as the
+  // locate button's first tap does, once there is a map to centre. The
+  // sidebar shows the trails list (MapLegend).
+  useEffect(() => {
+    if (isEmbed) return;
+    return onMapReady(() => {
+      if (!takeLaunchAction('trails-near-me')) return;
+      recordingOwnsTrackingRef.current = false;
+      trackingRef.current.setTracking(true);
+    });
+  }, [isEmbed]);
 
   const updateRouteSelection = useCallback(
     (

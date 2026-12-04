@@ -1,5 +1,6 @@
 import { createPositionWatch } from '../position-watch';
 import type { PlatformServices } from '../types';
+import { createWebFileImport } from './file-import';
 import { createWebGeolocation } from './geolocation';
 import { createWebHeading } from './heading';
 import { createWebKeepAwake } from './keep-awake';
@@ -19,5 +20,6 @@ export function createWebPlatform(): PlatformServices {
     share: createWebShare(),
     recording: createWebRecording(),
     rides: createWebRides(),
+    fileImport: createWebFileImport(),
   };
 }

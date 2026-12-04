@@ -19,6 +19,9 @@ import { RideDetail } from './RideDetail';
 
 export interface RideHistoryProps {
   selectedRide: RecordedRide | null;
+  /** The selected ride is an imported GPX that is not saved yet. */
+  isSelectedRideImported?: boolean;
+  onImportedRideSaved?: (ride: RecordedRide) => void;
   pendingRideId?: string;
   onRideDeselect: () => void;
   onRideSelect: (rideId: string) => void;
@@ -27,6 +30,8 @@ export interface RideHistoryProps {
 
 export function RideHistory({
   selectedRide,
+  isSelectedRideImported = false,
+  onImportedRideSaved,
   pendingRideId,
   onRideDeselect,
   onRideSelect,
@@ -54,7 +59,10 @@ export function RideHistory({
   if (selectedRide) {
     return (
       <RideDetail
+        key={selectedRide.id}
         ride={selectedRide}
+        isImported={isSelectedRideImported}
+        onSaved={onImportedRideSaved}
         onClose={onRideDeselect}
         onDeleted={onRideDeselect}
       />

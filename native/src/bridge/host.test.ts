@@ -7,6 +7,7 @@ import type { PositionError, PositionFix } from '@bikemap/platform/types';
 import {
   HOST_INFO,
   MAX_OPEN_WATCHES,
+  MAX_PENDING_IMPORTS,
   MAX_SHARED_FILE_CHARS,
   WATCH_RESTART_DELAY_MS,
   createBridgeHost,
@@ -162,6 +163,7 @@ describe('host info', () => {
         share: true,
         backgroundRecording: true,
         rides: true,
+        fileImport: true,
       },
     });
   });
@@ -1035,5 +1037,123 @@ describe('saved rides', () => {
     );
     await tick();
     expect(spy.save).toHaveBeenCalledWith(expect.anything(), true);
+  });
+});
+
+describe('imported files', () => {
+  const gpx = {
+    kind: 'file' as const,
+    file: { name: 'loop.gpx', data: 'PGdweC8+' },
+  };
+
+  function take(h: Harness, requestId: number): void {
+    h.host.handleMessage(command({ type: 'import/take', requestId }));
+  }
+
+  it('answers a take with nothing waiting', () => {
+    const h = harness();
+    take(h, 1);
+    expect(h.delivered).toEqual([
+      expect.objectContaining({
+        type: 'import/file',
+        requestId: 1,
+        file: null,
+      }),
+    ]);
+  });
+
+  it('announces a file, then hands it to the first take only', () => {
+    const h = harness();
+    h.host.fileReceived(gpx);
+    expect(h.delivered).toEqual([
+      expect.objectContaining({ type: 'import/ready' }),
+    ]);
+    take(h, 1);
+    take(h, 2);
+    expect(h.delivered.slice(1)).toEqual([
+      expect.objectContaining({
+        type: 'import/file',
+        requestId: 1,
+        file: gpx.file,
+      }),
+      expect.objectContaining({
+        type: 'import/file',
+        requestId: 2,
+        file: null,
+      }),
+    ]);
+    // What the page's own decoder makes of them.
+    expect(decodePageEvent(h.deliveredJson[1])).toEqual({
+      type: 'import/file',
+      requestId: 1,
+      file: gpx.file,
+    });
+  });
+
+  it('keeps a file across a page reload until a page takes it', () => {
+    const h = harness();
+    h.host.fileReceived(gpx);
+    h.host.pageReloaded();
+    take(h, 1);
+    expect(h.delivered.at(-1)).toEqual(
+      expect.objectContaining({ type: 'import/file', file: gpx.file }),
+    );
+  });
+
+  it('passes on a failure, and says when more are waiting', () => {
+    const h = harness();
+    h.host.fileReceived({
+      kind: 'failed',
+      name: 'big.gpx',
+      reason: 'too-large',
+    });
+    h.host.fileReceived(gpx);
+    h.delivered.length = 0;
+    take(h, 1);
+    expect(h.delivered).toEqual([
+      expect.objectContaining({
+        type: 'import/failed',
+        requestId: 1,
+        name: 'big.gpx',
+        reason: 'too-large',
+      }),
+      expect.objectContaining({ type: 'import/ready' }),
+    ]);
+  });
+
+  it('holds a bounded number, dropping the oldest', () => {
+    const h = harness();
+    for (let i = 0; i <= MAX_PENDING_IMPORTS; i++) {
+      h.host.fileReceived({
+        kind: 'file',
+        file: { name: `${i}.gpx`, data: 'AAAA' },
+      });
+    }
+    h.delivered.length = 0;
+    for (let i = 1; i <= MAX_PENDING_IMPORTS + 1; i++) take(h, i);
+    const names = h.delivered
+      .filter((event) => event.type === 'import/file')
+      .map((event) => (event.file as { name: string } | null)?.name ?? null);
+    expect(names).toEqual(['1.gpx', '2.gpx', '3.gpx', '4.gpx', null]);
+  });
+
+  it('ignores a take without a request id', () => {
+    expect(decodeCommand(command({ type: 'import/take' }))).toBeNull();
+    expect(
+      decodeCommand(command({ type: 'import/take', requestId: '1' })),
+    ).toBeNull();
+    expect(
+      decodeCommand(command({ type: 'import/take', requestId: 4 })),
+    ).toEqual({
+      type: 'import/take',
+      requestId: 4,
+    });
+  });
+
+  it('does nothing once disposed', () => {
+    const h = harness();
+    h.host.dispose();
+    h.host.fileReceived(gpx);
+    expect(h.delivered).toEqual([]);
   });
 });

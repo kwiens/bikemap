@@ -471,3 +471,82 @@ describe('saved rides', () => {
     expect(idb.saveRide).toHaveBeenCalledWith(RIDE);
   });
 });
+
+describe('native file import', () => {
+  const WITH_IMPORT = {
+    ...ALL,
+    capabilities: { ...ALL.capabilities, fileImport: true },
+  };
+
+  it('takes the waiting file once something listens, and decodes it', () => {
+    const bridge = fakeTransport();
+    const platform = createNativePlatform(WITH_IMPORT, bridge.transport);
+    expect(bridge.sent).toEqual([]);
+
+    const files: unknown[] = [];
+    platform.fileImport.onFile((file) => files.push(file));
+    expect(bridge.sent).toEqual([{ type: 'import/take', requestId: 1 }]);
+
+    bridge.emit({
+      type: 'import/file',
+      requestId: 1,
+      file: { name: 'loop.gpx', data: btoa('<gpx/>') },
+    });
+    expect(files).toHaveLength(1);
+    const [received] = files as {
+      status: string;
+      name: string;
+      bytes: Uint8Array;
+    }[];
+    expect(received.status).toBe('ok');
+    expect(received.name).toBe('loop.gpx');
+    expect(new TextDecoder().decode(received.bytes)).toBe('<gpx/>');
+  });
+
+  it('asks again on import/ready and passes failures on', () => {
+    const bridge = fakeTransport();
+    const platform = createNativePlatform(WITH_IMPORT, bridge.transport);
+    const files: unknown[] = [];
+    platform.fileImport.onFile((file) => files.push(file));
+    bridge.emit({ type: 'import/file', requestId: 1, file: null });
+
+    bridge.emit({ type: 'import/ready' });
+    expect(bridge.sent.at(-1)).toEqual({ type: 'import/take', requestId: 2 });
+    bridge.emit({
+      type: 'import/failed',
+      requestId: 2,
+      name: 'huge.gpx',
+      reason: 'too-large',
+    });
+    expect(files).toEqual([{ status: 'too-large', name: 'huge.gpx' }]);
+  });
+
+  it('ignores answers to takes it did not send, or already had', () => {
+    const bridge = fakeTransport();
+    const platform = createNativePlatform(WITH_IMPORT, bridge.transport);
+    const files: unknown[] = [];
+    platform.fileImport.onFile((file) => files.push(file));
+    const file = { name: 'a.gpx', data: btoa('x') };
+    bridge.emit({ type: 'import/file', requestId: 7, file });
+    bridge.emit({ type: 'import/file', requestId: 1, file });
+    bridge.emit({ type: 'import/file', requestId: 1, file });
+    expect(files).toHaveLength(1);
+  });
+
+  it('stops listening when the last handler goes', () => {
+    const bridge = fakeTransport();
+    const platform = createNativePlatform(WITH_IMPORT, bridge.transport);
+    const handler = vi.fn();
+    const stop = platform.fileImport.onFile(handler);
+    stop();
+    bridge.emit({ type: 'import/ready' });
+    expect(bridge.sent).toEqual([{ type: 'import/take', requestId: 1 }]);
+  });
+
+  it('receives nothing from a host without the capability', () => {
+    const bridge = fakeTransport();
+    const platform = createNativePlatform(ALL, bridge.transport);
+    platform.fileImport.onFile(() => {});
+    expect(bridge.sent).toEqual([]);
+  });
+});

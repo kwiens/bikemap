@@ -54,6 +54,9 @@ interface UseRideRecordingReturn {
   isRecording: boolean;
   isPaused: boolean;
   hasRecovery: boolean;
+  /** The load-time check for a ride to adopt or recover has finished, so
+   *  `isRecording` and `hasRecovery` describe this device. */
+  isRestored: boolean;
   elapsedTime: number; // seconds
   liveDistance: number; // meters
   liveElevationGain: number; // meters
@@ -78,6 +81,7 @@ export function useRideRecording(
   const [isRecording, setIsRecording] = useState(false);
   const [isPaused, setIsPaused] = useState(false);
   const [hasRecovery, setHasRecovery] = useState(false);
+  const [isRestored, setIsRestored] = useState(false);
 
   const [elapsedTime, setElapsedTime] = useState(0);
   const [liveDistance, setLiveDistance] = useState(0);
@@ -820,16 +824,16 @@ export function useRideRecording(
       // null at once).
       const open = await recording.sync().catch(() => null);
       if (isCancelled) return;
-      if (open?.status === 'interrupted') {
-        await collectInterruptedRef.current(open, saved);
-        return;
-      }
-      if (open) {
-        await adoptHostRecordingRef.current(open, saved);
-        return;
-      }
-      if (saved && saved.points.length >= 2) {
-        setHasRecovery(true);
+      try {
+        if (open?.status === 'interrupted') {
+          await collectInterruptedRef.current(open, saved);
+        } else if (open) {
+          await adoptHostRecordingRef.current(open, saved);
+        } else if (saved && saved.points.length >= 2) {
+          setHasRecovery(true);
+        }
+      } finally {
+        if (!isCancelled) setIsRestored(true);
       }
     })();
     return () => {
@@ -950,6 +954,7 @@ export function useRideRecording(
     isRecording,
     isPaused,
     hasRecovery,
+    isRestored,
     elapsedTime,
     liveDistance,
     liveElevationGain,

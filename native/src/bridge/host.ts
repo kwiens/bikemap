@@ -29,6 +29,7 @@ import {
   type BackgroundLocationAdapter,
 } from '../recording/controller';
 import type { RideJournal } from '../recording/journal';
+import type { PendingImport } from '../import/incoming-file';
 import type { HostRideStore, RideStoreResult } from '../rides/store';
 
 export type Stop = () => void;
@@ -100,6 +101,12 @@ export interface BridgeHost {
   pageReloaded(): void;
   /** The app came to the foreground (true) or left it. */
   appStateChanged(isActive: boolean): void;
+  /**
+   * A file the rider opened with the app or shared to it. It waits here
+   * until a page takes it (`import/take`): a file that launched the app
+   * arrives before the page has loaded.
+   */
+  fileReceived(file: PendingImport): void;
   dispose(): void;
 }
 
@@ -113,8 +120,13 @@ export const HOST_INFO: NativeHostInfo = {
     share: true,
     backgroundRecording: true,
     rides: true,
+    fileImport: true,
   },
 };
+
+/** Files waiting for the page. Opening several at once is unusual; past
+ *  this the oldest are dropped rather than held without bound. */
+export const MAX_PENDING_IMPORTS = 4;
 
 /**
  * The page keeps one watch open at a time. The cap is only there so a page
@@ -158,6 +170,9 @@ export function createBridgeHost(options: BridgeHostOptions): BridgeHost {
   // to the next one, whose request ids start again from 1.
   let pageGeneration = 0;
   let isDisposed = false;
+  // Files are kept across page reloads: they belong to the rider, not to a
+  // page, and are handed to whichever page asks first.
+  const pendingImports: PendingImport[] = [];
 
   function send(event: PageEvent): void {
     if (isDisposed) return;
@@ -421,6 +436,24 @@ export function createBridgeHost(options: BridgeHostOptions): BridgeHost {
       case 'recording/replay':
         recording.handle(command);
         return;
+      case 'import/take': {
+        const { requestId } = command;
+        const next = pendingImports.shift();
+        if (!next) {
+          send({ type: 'import/file', requestId, file: null });
+        } else if (next.kind === 'file') {
+          send({ type: 'import/file', requestId, file: next.file });
+        } else {
+          send({
+            type: 'import/failed',
+            requestId,
+            name: next.name,
+            reason: next.reason,
+          });
+        }
+        if (pendingImports.length > 0) send({ type: 'import/ready' });
+        return;
+      }
       case 'rides/list': {
         const { requestId } = command;
         answerRides(
@@ -511,6 +544,13 @@ export function createBridgeHost(options: BridgeHostOptions): BridgeHost {
     appStateChanged(isActive) {
       if (isDisposed) return;
       recording.setAppActive(isActive);
+    },
+    fileReceived(file) {
+      if (isDisposed) return;
+      pendingImports.push(file);
+      if (pendingImports.length > MAX_PENDING_IMPORTS) pendingImports.shift();
+      // A page that is not listening yet takes it when it starts to.
+      send({ type: 'import/ready' });
     },
     dispose() {
       if (isDisposed) return;
@@ -658,6 +698,7 @@ function parseCommand(message: Dict): DecodedCommand | null {
       return { type: message.type, requestId, recordingId, afterSeq };
     }
     case 'rides/list':
+    case 'import/take':
       if (!isId(message.requestId)) return null;
       return { type: message.type, requestId: message.requestId };
     case 'rides/load':

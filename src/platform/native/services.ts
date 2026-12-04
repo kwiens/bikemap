@@ -1,7 +1,9 @@
 import { createPositionWatch } from '../position-watch';
 import type {
+  FileImportService,
   GeolocationService,
   HeadingService,
+  ImportedFile,
   KeepAwakeService,
   PlatformServices,
   PositionError,
@@ -402,6 +404,85 @@ function createNativeRecording(transport: BridgeTransport): RecordingService {
 }
 
 /**
+ * Files the app was handed. The host holds the file until a page takes it,
+ * so one that launched the app waits for the page to load, and one that
+ * arrives while the page runs is announced with `import/ready`.
+ */
+function createNativeFileImport(transport: BridgeTransport): FileImportService {
+  const handlers = new Set<(file: ImportedFile) => void>();
+  // Only answers to this page's own takes are accepted.
+  const outstanding = new Set<number>();
+  let nextRequestId = 1;
+  let stopEvents: Unsubscribe | null = null;
+
+  function take(): void {
+    const requestId = nextRequestId++;
+    outstanding.add(requestId);
+    try {
+      transport.send({ type: 'import/take', requestId });
+    } catch {
+      outstanding.delete(requestId);
+    }
+  }
+
+  function deliver(file: ImportedFile): void {
+    for (const handler of [...handlers]) handler(file);
+  }
+
+  function onEvent(event: PageEvent): void {
+    if (event.type === 'import/ready') {
+      take();
+      return;
+    }
+    if (event.type !== 'import/file' && event.type !== 'import/failed') return;
+    if (!outstanding.delete(event.requestId)) return;
+    if (event.type === 'import/failed') {
+      deliver({ status: event.reason, name: event.name });
+      return;
+    }
+    if (!event.file) return;
+    const bytes = base64ToBytes(event.file.data);
+    deliver(
+      bytes
+        ? { status: 'ok', name: event.file.name, bytes }
+        : { status: 'unreadable', name: event.file.name },
+    );
+  }
+
+  return {
+    onFile(handler) {
+      handlers.add(handler);
+      if (!stopEvents) {
+        stopEvents = transport.onEvent(onEvent);
+        take();
+      }
+      return () => {
+        handlers.delete(handler);
+        if (handlers.size > 0 || !stopEvents) return;
+        stopEvents();
+        stopEvents = null;
+        outstanding.clear();
+      };
+    },
+  };
+}
+
+/** Null when `data` is not base64 (the decoder checked its shape already). */
+function base64ToBytes(data: string): Uint8Array | null {
+  let binary: string;
+  try {
+    binary = atob(data);
+  } catch {
+    return null;
+  }
+  const bytes = new Uint8Array(binary.length);
+  for (let index = 0; index < binary.length; index++) {
+    bytes[index] = binary.charCodeAt(index);
+  }
+  return bytes;
+}
+
+/**
  * Services fulfilled by the native host over the bridge. A capability the
  * host does not claim keeps the browser implementation, so a shell that only
  * provides background location still gets the Web Wake Lock and compass.
@@ -432,5 +513,8 @@ export function createNativePlatform(
     rides: host.capabilities.rides
       ? createNativeRides(transport, web.rides)
       : web.rides,
+    fileImport: host.capabilities.fileImport
+      ? createNativeFileImport(transport)
+      : web.fileImport,
   };
 }

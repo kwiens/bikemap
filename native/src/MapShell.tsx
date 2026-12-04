@@ -24,16 +24,23 @@ import type {
 } from 'react-native-webview/lib/WebViewTypes';
 import { expoBackgroundLocation } from './adapters/background-location';
 import { expoHeading } from './adapters/heading';
+import {
+  discardInboxCopy,
+  expoFileSource,
+  takeSharedFileUris,
+} from './adapters/incoming-files';
 import { rideJournal } from './adapters/journal-files';
 import { expoKeepAwake } from './adapters/keep-awake';
 import { expoLocation } from './adapters/location';
 import { rideStore } from './adapters/ride-files';
 import { expoShare } from './adapters/share';
+import { onShortcut, takeShortcutLink } from './adapters/shortcuts';
 import { documentStartScript, isDocumentStart } from './bridge/document-start';
 import { HOST_INFO, createBridgeHost, type BridgeHost } from './bridge/host';
+import { readIncomingFile } from './import/incoming-file';
 import { isCancelledLoad, isOfflineError } from './network-errors';
 import { appVariant, appVersion } from './runtime';
-import { isSiteUrl, site, sitePageForLink } from './site';
+import { incomingLinkFor, isSiteUrl, site } from './site';
 
 // How the page learns it is inside the app and what the app provides
 // (docs/guides/native-shell.md §1). An injected object rather than an early
@@ -54,11 +61,18 @@ function schemeOf(url: string): string {
   return colon === -1 ? '' : url.slice(0, colon + 1).toLowerCase();
 }
 
-/** The page to start on: the link that launched the app, if it was one of
- *  ours, otherwise the site's home page. */
-function initialPageUrl(): string {
-  const link = Linking.getLinkingURL();
-  return (link && sitePageForLink(link)) || site.url;
+/** What opened the app: an iOS quick action (which is not a link to the
+ *  OS) or a link, if either. */
+function launchLink(): string | null {
+  return takeShortcutLink() ?? Linking.getLinkingURL();
+}
+
+/** The page to start on: the page the launch link names, otherwise the
+ *  site's home page (also for a file, which the page is handed once it has
+ *  loaded). */
+function initialPageUrl(link: string | null): string {
+  const incoming = link ? incomingLinkFor(link) : null;
+  return incoming?.kind === 'page' ? incoming.url : site.url;
 }
 
 /** The splash screen is held until the first page is up, but never longer
@@ -93,10 +107,18 @@ export function MapShell() {
   const hostRef = useRef<BridgeHost | null>(null);
   const canGoBackRef = useRef(false);
 
-  // Where a (re)mounted WebView starts. Later links navigate the live page
-  // instead of changing this: both platforms ignore a `source` equal to the
-  // one they already have, so the same link twice would do nothing.
-  const [startUrl] = useState(initialPageUrl);
+  // Read once: a quick action is taken from the module when read. Where a
+  // (re)mounted WebView starts comes from it; later links navigate the live
+  // page instead of changing this: both platforms ignore a `source` equal to
+  // the one they already have, so the same link twice would do nothing.
+  const [launch] = useState(() => {
+    const link = launchLink();
+    return { link, startUrl: initialPageUrl(link) };
+  });
+  const startUrl = launch.startUrl;
+  // A file the app was launched with is imported once, however often the
+  // effect below runs.
+  const isLaunchLinkHandledRef = useRef(false);
   // Bumped to throw the WebView away and mount a new one: the only recovery
   // from a dead web process on Android, and a clean one on iOS.
   const [webViewGeneration, setWebViewGeneration] = useState(0);
@@ -140,19 +162,49 @@ export function MapShell() {
     return () => clearTimeout(timer);
   }, []);
 
-  // Links the OS hands us while running (the app's own scheme, or the site's
-  // https links once universal links are configured) open as pages of the
-  // site. The link the app was launched with is `initialPageUrl`'s.
+  // Links the OS hands us while running (the app's own scheme, the site's
+  // https links once universal links are configured, Android's shortcuts)
+  // open as pages of the site; files opened with or shared to the app go to
+  // the host, which hands them to the page. The launch link's page is
+  // `initialPageUrl`'s; a file it carried is read here once.
   useEffect(() => {
-    const subscription = Linking.addEventListener('url', ({ url }) => {
-      const page = sitePageForLink(url);
-      if (!page) return;
-      webViewRef.current?.injectJavaScript(
-        `window.location.href = ${JSON.stringify(page)}; true;`,
-      );
+    const importFile = async (uri: string) => {
+      const pending = await readIncomingFile(uri, expoFileSource);
+      discardInboxCopy(uri);
+      hostRef.current?.fileReceived(pending);
+    };
+    const handleLink = (link: string, isLaunch: boolean) => {
+      const incoming = incomingLinkFor(link);
+      if (!incoming) return;
+      if (incoming.kind === 'file') {
+        void importFile(incoming.uri);
+      } else if (incoming.kind === 'share') {
+        for (const uri of takeSharedFileUris()) void importFile(uri);
+      } else if (!isLaunch) {
+        webViewRef.current?.injectJavaScript(
+          `window.location.href = ${JSON.stringify(incoming.url)}; true;`,
+        );
+      }
+    };
+
+    if (!isLaunchLinkHandledRef.current) {
+      isLaunchLinkHandledRef.current = true;
+      if (launch.link) handleLink(launch.link, true);
+    }
+
+    const linkSubscription = Linking.addEventListener('url', ({ url }) =>
+      handleLink(url, false),
+    );
+    // An iOS quick action chosen while the app runs.
+    const stopShortcuts = onShortcut(() => {
+      const shortcut = takeShortcutLink();
+      if (shortcut) handleLink(shortcut, false);
     });
-    return () => subscription.remove();
-  }, []);
+    return () => {
+      linkSubscription.remove();
+      stopShortcuts();
+    };
+  }, [launch.link]);
 
   // The OS kills a backgrounded WebView's process when memory is short, which
   // leaves a blank view. Replace it once the rider can see the app again; a

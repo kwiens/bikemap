@@ -262,6 +262,24 @@ export interface RideStoreService {
   usage(): Promise<RideStorageUsage | null>;
 }
 
+// ---------------------------------------------------------------------------
+// Files handed to the app: a GPX opened with it, or shared to it.
+
+/** A file the rider handed the app. `bytes` are untrusted: the caller
+ *  parses and validates them. The name is display only. */
+export type ImportedFile =
+  | { status: 'ok'; name: string; bytes: Uint8Array }
+  /** Past the size bound, so the app never read it. */
+  | { status: 'too-large'; name: string }
+  /** The app could not open it. */
+  | { status: 'unreadable'; name: string };
+
+export interface FileImportService {
+  /** Files the rider opens with the app or shares to it, each delivered
+   *  once. A browser has none: nothing ever arrives. */
+  onFile(handler: (file: ImportedFile) => void): Unsubscribe;
+}
+
 export interface PlatformServices {
   /** Which side fulfils the services. UI may differ (e.g. no install prompt
    *  inside the native shell). */
@@ -273,4 +291,5 @@ export interface PlatformServices {
   share: ShareService;
   recording: RecordingService;
   rides: RideStoreService;
+  fileImport: FileImportService;
 }

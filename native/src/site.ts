@@ -3,9 +3,10 @@
 // ships as Bike Chatt and Ride Bend.
 
 import Constants from 'expo-constants';
+import { Platform } from 'react-native';
 import { CITIES, type CityId } from '../cities';
 import { isUrlOnAnyOrigin, siteOriginsFor } from './bridge/origin';
-import { siteUrlForLink } from './links';
+import { incomingLink, siteUrlForLink, type IncomingLink } from './links';
 
 export interface SiteConfig {
   id: CityId;
@@ -51,4 +52,14 @@ export function isSiteUrl(url: string): boolean {
  *  link is not one of ours. */
 export function sitePageForLink(link: string): string | null {
   return siteUrlForLink(link, { origins: siteOrigins, scheme: site.scheme });
+}
+
+/** What a link the OS handed to the app asks for: a page, a file to
+ *  import, or a share to collect. Null when it is not one of ours. */
+export function incomingLinkFor(link: string): IncomingLink | null {
+  return incomingLink(link, {
+    origins: siteOrigins,
+    scheme: site.scheme,
+    platform: Platform.OS === 'ios' ? 'ios' : 'android',
+  });
 }
