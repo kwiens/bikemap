@@ -100,6 +100,13 @@ Android SDK). Native builds happen on EAS; see README "Building".
 - **`onLoadStart` does not mean "new page".** On Android it fires for every
   `history.pushState`. Use the document-start message
   (`src/bridge/document-start.ts`).
+- **The engine minimums follow the site's browser targets.**
+  `MIN_ANDROID_WEBVIEW_CHROME` and `MIN_IOS_VERSION` in
+  `src/webview-engine.ts` mirror the web app's build targets (Next's
+  default, Chrome 111 / Safari 16.4). If the site adds a `browserslist` or
+  Next changes its default, change them together. On Android the System
+  WebView's own version decides, never the Android version: it updates
+  through the Play Store independently of the OS.
 - **Nothing here has run on a device** unless README "First time on a
   device" has been worked through. Say what was and was not verified.
 - **Do not add `sharedCookiesEnabled`.** It hangs the main thread on iOS. The
