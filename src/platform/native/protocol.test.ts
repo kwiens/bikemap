@@ -1,6 +1,9 @@
 import { describe, it, expect } from 'vitest';
 import {
+  MAX_IMPORT_BYTES,
+  MAX_IMPORT_NAME_LENGTH,
   PROTOCOL_VERSION,
+  base64Length,
   decodePageEvent,
   encodeCommand,
   isCompatibleHost,
@@ -472,5 +475,133 @@ describe('recording events', () => {
     expect(event(replayed)).toEqual(replayed);
     expect(event({ ...replayed, isOpen: 'yes' })).toBeNull();
     expect(event({ ...replayed, throughSeq: -1 })).toBeNull();
+  });
+});
+
+describe('imported files', () => {
+  const envelope = { source: 'bikemap', v: PROTOCOL_VERSION };
+  const file = { name: 'loop.gpx', data: btoa('<gpx/>') };
+
+  it('treats file import as an optional capability', () => {
+    const base = { geolocation: true, keepAwake: true, heading: true };
+    expect(
+      isCompatibleHost({
+        protocolVersion: PROTOCOL_VERSION,
+        capabilities: { ...base, fileImport: true },
+      }),
+    ).toBe(true);
+    expect(
+      isCompatibleHost({
+        protocolVersion: PROTOCOL_VERSION,
+        capabilities: { ...base, fileImport: 1 },
+      }),
+    ).toBe(false);
+  });
+
+  it('encodes a take', () => {
+    expect(
+      JSON.parse(encodeCommand({ type: 'import/take', requestId: 3 })),
+    ).toEqual({ ...envelope, type: 'import/take', requestId: 3 });
+  });
+
+  it('decodes ready, a file, nothing waiting, and a failure', () => {
+    expect(decodePageEvent({ ...envelope, type: 'import/ready' })).toEqual({
+      type: 'import/ready',
+    });
+    expect(
+      decodePageEvent({ ...envelope, type: 'import/file', requestId: 1, file }),
+    ).toEqual({ type: 'import/file', requestId: 1, file });
+    expect(
+      decodePageEvent({
+        ...envelope,
+        type: 'import/file',
+        requestId: 1,
+        file: null,
+      }),
+    ).toEqual({ type: 'import/file', requestId: 1, file: null });
+    expect(
+      decodePageEvent({
+        ...envelope,
+        type: 'import/failed',
+        requestId: 2,
+        name: 'huge.gpx',
+        reason: 'too-large',
+      }),
+    ).toEqual({
+      type: 'import/failed',
+      requestId: 2,
+      name: 'huge.gpx',
+      reason: 'too-large',
+    });
+  });
+
+  it.each([
+    ['no request id', { type: 'import/file', file }],
+    ['no file member', { type: 'import/file', requestId: 1 }],
+    [
+      'an empty name',
+      { type: 'import/file', requestId: 1, file: { ...file, name: '' } },
+    ],
+    [
+      'a name past the bound',
+      {
+        type: 'import/file',
+        requestId: 1,
+        file: { ...file, name: 'x'.repeat(MAX_IMPORT_NAME_LENGTH + 1) },
+      },
+    ],
+    [
+      'data that is not a string',
+      { type: 'import/file', requestId: 1, file: { name: 'a', data: 5 } },
+    ],
+    [
+      'empty data',
+      { type: 'import/file', requestId: 1, file: { name: 'a', data: '' } },
+    ],
+    [
+      'data that is not base64',
+      {
+        type: 'import/file',
+        requestId: 1,
+        file: { name: 'a', data: '<gpx>!!' },
+      },
+    ],
+    [
+      'unpadded base64',
+      { type: 'import/file', requestId: 1, file: { name: 'a', data: 'abc' } },
+    ],
+    [
+      'data past the size bound',
+      {
+        type: 'import/file',
+        requestId: 1,
+        file: {
+          name: 'a',
+          data: 'A'.repeat(base64Length(MAX_IMPORT_BYTES) + 4),
+        },
+      },
+    ],
+    [
+      'an unknown failure',
+      { type: 'import/failed', requestId: 1, name: 'a', reason: 'eaten' },
+    ],
+    [
+      'a failure with no name',
+      { type: 'import/failed', requestId: 1, reason: 'too-large' },
+    ],
+  ])('drops a file event with %s', (_label, message) => {
+    expect(decodePageEvent({ ...envelope, ...message })).toBeNull();
+  });
+
+  it('accepts data right at the size bound', () => {
+    const data = 'A'.repeat(base64Length(MAX_IMPORT_BYTES));
+    expect(
+      decodePageEvent({
+        ...envelope,
+        type: 'import/file',
+        requestId: 1,
+        file: { name: 'a', data },
+      }),
+    ).not.toBeNull();
   });
 });

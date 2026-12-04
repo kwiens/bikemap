@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useRef, useCallback, useId, memo } from 'react';
+import { useState, useRef, useCallback, useEffect, useId, memo } from 'react';
 import { MAP_EVENTS, dispatchMapEvent } from '@/events';
 import {
   useMapSelection,
@@ -10,6 +10,7 @@ import {
   getLayout,
   isMobileViewport,
   setRidesPanelOpen,
+  setSidebarOpen,
   toggleRidesPanel,
   useLayout,
 } from '@/hooks/useLayout';
@@ -25,6 +26,8 @@ import {
 import { TOGGLE_BTN_CLASS, TOGGLE_ICON_CLASS } from './styles';
 import { cn } from '@/lib/utils';
 import { useRideRecording } from '@/hooks';
+import { useGpxImport } from '@/hooks/useGpxImport';
+import { takeLaunchAction } from '@/utils/launch-action';
 import { formatElapsed, formatDistance, formatElevation } from '@/utils/format';
 import { RideHistory } from './sidebar/RideHistory';
 
@@ -38,7 +41,7 @@ export function RidesPanel() {
   const { ridesPanelOpen: isOpen, sidebarOpen } = useLayout();
   const panelId = useId();
   const selection = useMapSelection();
-  const { selectRide, select, get } = useMapSelectionStore();
+  const { selectRide, select, get, showSavedRide } = useMapSelectionStore();
   const panelRef = useRef<HTMLDivElement>(null);
   const toggleRef = useRef<HTMLButtonElement>(null);
   const rideActionPendingRef = useRef(false);
@@ -70,6 +73,7 @@ export function RidesPanel() {
     isRecording,
     isPaused,
     hasRecovery,
+    isRestored,
     elapsedTime,
     liveDistance,
     liveElevationGain,
@@ -162,6 +166,18 @@ export function RidesPanel() {
       selectRide,
     ],
   );
+
+  // The "Record a ride" home-screen shortcut takes the Record button's own
+  // path once the recorder knows whether a ride is already open: one the app
+  // kept recording is adopted, not started over.
+  useEffect(() => {
+    if (!isRestored || !takeLaunchAction('record')) return;
+    // The recording shows on the map, which the sidebar covers on a phone.
+    if (isMobileViewport()) setSidebarOpen(false);
+    if (!isRecording) void handleRecordClick();
+  }, [handleRecordClick, isRecording, isRestored]);
+
+  useGpxImport(isRecording);
 
   return (
     <>
@@ -280,6 +296,10 @@ export function RidesPanel() {
           )}
           <RideHistory
             selectedRide={selection?.kind === 'ride' ? selection.ride : null}
+            isSelectedRideImported={
+              selection?.kind === 'ride' && Boolean(selection.isImported)
+            }
+            onImportedRideSaved={showSavedRide}
             pendingRideId={
               selection?.kind === 'ride' && !selection.ride
                 ? selection.rideId

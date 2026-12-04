@@ -47,6 +47,10 @@ export interface NativeCapabilities {
   /** The host plays `haptics/play`. Optional for the same reason as `share`:
    *  without it the page simply plays nothing. */
   haptics?: boolean;
+  /** The app receives files (a GPX opened with it or shared to it) and
+   *  hands them to the page (`import/*`). Optional for the same reason as
+   *  `share`: without it nothing arrives. */
+  fileImport?: boolean;
 }
 
 /**
@@ -143,7 +147,11 @@ export type HostCommand =
       ifAbsent?: boolean;
     }
   | { type: 'rides/rename'; requestId: number; rideId: string; name: string }
-  | { type: 'rides/delete'; requestId: number; rideId: string };
+  | { type: 'rides/delete'; requestId: number; rideId: string }
+  /** Hand over the file waiting for the page, if any. Sent once the page
+   *  can show one (a file that launched the app is already waiting), and
+   *  again after every `import/ready`. */
+  | { type: 'import/take'; requestId: number };
 
 /** Why a ride request failed. */
 export type RideStoreError = 'not-found' | 'invalid' | 'storage';
@@ -205,7 +213,33 @@ export type PageEvent =
       requestId: number;
       ok: boolean;
       error?: RideStoreError;
+    }
+  /** A file is waiting: the page asks for it with `import/take`. Carries
+   *  nothing, so a page that is not listening loses nothing. */
+  | { type: 'import/ready' }
+  /** Answers `import/take`: the file, its bytes in base64, or null when
+   *  nothing is waiting (another take already had it). */
+  | { type: 'import/file'; requestId: number; file: IncomingFile | null }
+  /** Answers `import/take` for a file the app would not or could not read.
+   *  The page tells the rider; the bytes never cross the bridge. */
+  | {
+      type: 'import/failed';
+      requestId: number;
+      name: string;
+      reason: ImportFailure;
     };
+
+/** A file handed to the app, as it crosses the bridge. */
+export interface IncomingFile {
+  /** The file's name as the sender gave it: display only. */
+  name: string;
+  /** The bytes, base64. Never more than MAX_IMPORT_BYTES decoded. */
+  data: string;
+}
+
+/** `too-large`: past MAX_IMPORT_BYTES, so it was never read.
+ *  `unreadable`: the app could not open it. */
+export type ImportFailure = 'too-large' | 'unreadable';
 
 export type HostCommandMessage = Envelope & HostCommand;
 
@@ -356,6 +390,66 @@ export function parseRide(value: unknown): RecordedRide | null {
     points: parsedPoints,
     bounds: bounds as [number, number, number, number],
   };
+}
+
+// ---------------------------------------------------------------------------
+// Launch actions: what a home-screen shortcut opens the map to do, as
+// `?action=` on the page's address. The app's shortcuts (native/shortcuts.json,
+// checked against this list) and the page (src/utils/launch-action.ts) both
+// take them from here.
+
+export const LAUNCH_ACTIONS = ['record', 'trails-near-me'] as const;
+export type LaunchAction = (typeof LAUNCH_ACTIONS)[number];
+
+export function isLaunchAction(value: unknown): value is LaunchAction {
+  return LAUNCH_ACTIONS.includes(value as LaunchAction);
+}
+
+// ---------------------------------------------------------------------------
+// Imported files. The host enforces the byte bound before it reads anything;
+// the page checks it again, since the bridge is the only thing between them.
+
+/**
+ * The largest file the app hands the page. A GPX of a long day with every
+ * sensor field is a few megabytes; the file crosses the bridge as one
+ * injected string (a third larger in base64), and nothing a rider means to
+ * open as a track is bigger than this.
+ */
+export const MAX_IMPORT_BYTES = 5 * 1024 * 1024;
+/** Names come from the sending app or the file system. */
+export const MAX_IMPORT_NAME_LENGTH = 200;
+
+const IMPORT_FAILURES: readonly ImportFailure[] = ['too-large', 'unreadable'];
+const BASE64 = /^[A-Za-z0-9+/]*={0,2}$/;
+
+/** The base64 length of `bytes` bytes, padding included. */
+export function base64Length(bytes: number): number {
+  return Math.ceil(bytes / 3) * 4;
+}
+
+export function isImportName(value: unknown): value is string {
+  return (
+    typeof value === 'string' &&
+    value.length > 0 &&
+    value.length <= MAX_IMPORT_NAME_LENGTH
+  );
+}
+
+/** A file as it crossed the bridge, or null when it is not one we accept. */
+export function parseIncomingFile(value: unknown): IncomingFile | null {
+  if (!isDict(value)) return null;
+  const { name, data } = value;
+  if (
+    !isImportName(name) ||
+    typeof data !== 'string' ||
+    data.length === 0 ||
+    data.length > base64Length(MAX_IMPORT_BYTES) ||
+    data.length % 4 !== 0 ||
+    !BASE64.test(data)
+  ) {
+    return null;
+  }
+  return { name, data };
 }
 
 const RIDE_STORE_ERRORS: readonly RideStoreError[] = [
@@ -609,6 +703,34 @@ function parseEvent(message: Dict): PageEvent | null {
           }
         : { type: 'rides/result', requestId, ok };
     }
+    case 'import/ready':
+      return { type: 'import/ready' };
+    case 'import/file': {
+      const { requestId } = message;
+      if (!isFiniteNumber(requestId)) return null;
+      if (message.file === null) {
+        return { type: 'import/file', requestId, file: null };
+      }
+      const file = parseIncomingFile(message.file);
+      if (!file) return null;
+      return { type: 'import/file', requestId, file };
+    }
+    case 'import/failed': {
+      const { requestId, name, reason } = message;
+      if (
+        !isFiniteNumber(requestId) ||
+        !isImportName(name) ||
+        !IMPORT_FAILURES.includes(reason as ImportFailure)
+      ) {
+        return null;
+      }
+      return {
+        type: 'import/failed',
+        requestId,
+        name,
+        reason: reason as ImportFailure,
+      };
+    }
     default:
       return null;
   }
@@ -651,6 +773,8 @@ export function isCompatibleHost(info: unknown): info is NativeHostInfo {
     (capabilities.rides === undefined ||
       typeof capabilities.rides === 'boolean') &&
     (capabilities.haptics === undefined ||
-      typeof capabilities.haptics === 'boolean')
+      typeof capabilities.haptics === 'boolean') &&
+    (capabilities.fileImport === undefined ||
+      typeof capabilities.fileImport === 'boolean')
   );
 }

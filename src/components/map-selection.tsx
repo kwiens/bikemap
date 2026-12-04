@@ -23,7 +23,13 @@ export type MapSelection =
   | { kind: 'trail'; trailName: string; autoDetected?: boolean }
   | { kind: 'area'; areaName: string }
   | OsmSelection
-  | { kind: 'ride'; rideId: string; ride: RecordedRide | null }
+  /** `isImported`: a GPX handed to the app, shown but not saved yet. */
+  | {
+      kind: 'ride';
+      rideId: string;
+      ride: RecordedRide | null;
+      isImported?: boolean;
+    }
   | null;
 
 /** The active selection is shared by the map and its UI for one page mount. */
@@ -98,6 +104,17 @@ function createMapSelection(rides: RideStoreService, haptics: HapticsService) {
       } catch (error) {
         if (current === pending) set(null);
         console.error('Failed to load ride:', error);
+      }
+    },
+    /** Show a ride that is not in the store: an imported GPX. */
+    showImportedRide(ride: RecordedRide) {
+      set({ kind: 'ride', rideId: ride.id, ride, isImported: true });
+    },
+    /** The imported ride on screen was saved as `ride`. */
+    showSavedRide(ride: RecordedRide) {
+      const active = current;
+      if (active?.kind === 'ride' && active.rideId === ride.id) {
+        set({ kind: 'ride', rideId: ride.id, ride });
       }
     },
     async selectOsmTrail(

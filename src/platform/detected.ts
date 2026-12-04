@@ -1,6 +1,6 @@
 import { createNativePlatform } from './native/services';
 import { detectNativeHost, isInsideNativeShell } from './native/transport';
-import type { PlatformServices, RecordedFixBatch } from './types';
+import type { ImportedFile, PlatformServices, RecordedFixBatch } from './types';
 import { createWebPlatform } from './web';
 
 /**
@@ -29,6 +29,11 @@ export function createDetectedPlatform(): PlatformServices {
   // otherwise be attached to the browser's no-op for good, and every fix the
   // host recorded would arrive with nobody listening.
   const fixHandlers = new Set<(batch: RecordedFixBatch) => void>();
+  // Held here for the same reason, and the backend is asked only once the
+  // host has had its chance to announce itself: a file that launched the
+  // app is waiting for the page to take it.
+  const fileHandlers = new Set<(file: ImportedFile) => void>();
+  let isFileImportStarted = false;
 
   function nativeServices(
     host: NonNullable<ReturnType<typeof detectNativeHost>>,
@@ -135,6 +140,22 @@ export function createDetectedPlatform(): PlatformServices {
         (await announcedBackend()).rides.rename(id, name),
       delete: async (id) => (await announcedBackend()).rides.delete(id),
       usage: async () => (await announcedBackend()).rides.usage(),
+    },
+    fileImport: {
+      onFile: (handler) => {
+        fileHandlers.add(handler);
+        if (!isFileImportStarted) {
+          isFileImportStarted = true;
+          void announcedBackend().then((backend) =>
+            backend.fileImport.onFile((file) => {
+              for (const fileHandler of [...fileHandlers]) fileHandler(file);
+            }),
+          );
+        }
+        return () => {
+          fileHandlers.delete(handler);
+        };
+      },
     },
   };
 }

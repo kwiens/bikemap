@@ -19,6 +19,9 @@ import { RideDetail } from './RideDetail';
 
 export interface RideHistoryProps {
   selectedRide: RecordedRide | null;
+  /** The selected ride is an imported GPX that is not saved yet. */
+  isSelectedRideImported?: boolean;
+  onImportedRideSaved?: (ride: RecordedRide) => void;
   pendingRideId?: string;
   onRideDeselect: () => void;
   onRideSelect: (rideId: string) => void;
@@ -27,6 +30,8 @@ export interface RideHistoryProps {
 
 export function RideHistory({
   selectedRide,
+  isSelectedRideImported = false,
+  onImportedRideSaved,
   pendingRideId,
   onRideDeselect,
   onRideSelect,
@@ -54,7 +59,10 @@ export function RideHistory({
   if (selectedRide) {
     return (
       <RideDetail
+        key={selectedRide.id}
         ride={selectedRide}
+        isImported={isSelectedRideImported}
+        onSaved={onImportedRideSaved}
         onClose={onRideDeselect}
         onDeleted={onRideDeselect}
       />
@@ -111,8 +119,11 @@ export function RideHistory({
           </div>
           <div className="text-xs text-gray-500 mt-1 ml-7">
             {formatDate(s.startTime)} &middot;{' '}
-            {formatDistance(s.stats.distance)} &middot;{' '}
-            {formatDurationShort(s.stats.elapsedTime)}
+            {formatDistance(s.stats.distance)}
+            {/* A planned route (an untimed GPX) has no duration. */}
+            {s.stats.elapsedTime > 0 && (
+              <> &middot; {formatDurationShort(s.stats.elapsedTime)}</>
+            )}
             {s.stats.elevationGain > 0 && (
               <> &middot; &uarr;{formatElevation(s.stats.elevationGain)}</>
             )}

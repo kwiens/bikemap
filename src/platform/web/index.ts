@@ -1,5 +1,6 @@
 import { createPositionWatch } from '../position-watch';
 import type { PlatformServices } from '../types';
+import { createWebFileImport } from './file-import';
 import { createWebGeolocation } from './geolocation';
 import { createWebHaptics } from './haptics';
 import { createWebHeading } from './heading';
@@ -21,5 +22,6 @@ export function createWebPlatform(): PlatformServices {
     haptics: createWebHaptics(),
     recording: createWebRecording(),
     rides: createWebRides(),
+    fileImport: createWebFileImport(),
   };
 }

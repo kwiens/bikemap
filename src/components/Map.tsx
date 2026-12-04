@@ -99,6 +99,8 @@ import {
 } from '@/events';
 import { useMapEvent } from '@/hooks/useMapEvent';
 import { clearMapReady, onMapReady, setMapReady } from '@/utils/map-ready';
+import { takeLaunchAction } from '@/utils/launch-action';
+import { isMobileViewport, setSidebarOpen } from '@/hooks/useLayout';
 import { announcePageReady } from '@/platform/native/page-ready';
 import { fetchRouteCollection, runtimeRouteIds } from '@/utils/route-source';
 
@@ -218,6 +220,20 @@ const MapboxMap = memo(function MapboxMap({
     recordingOwnsTrackingRef.current = false;
     return tracking.cycleMode();
   };
+
+  // The "Trails near me" home-screen shortcut: follow the rider, as the
+  // locate button's first tap does, once there is a map to centre. The
+  // sidebar opens on the trails list (MapLegend), except on a phone, where
+  // it would cover the map the rider asked to see.
+  useEffect(() => {
+    if (isEmbed) return;
+    return onMapReady(() => {
+      if (!takeLaunchAction('trails-near-me')) return;
+      if (isMobileViewport()) setSidebarOpen(false);
+      recordingOwnsTrackingRef.current = false;
+      trackingRef.current.setTracking(true);
+    });
+  }, [isEmbed]);
 
   const updateRouteSelection = useCallback(
     (

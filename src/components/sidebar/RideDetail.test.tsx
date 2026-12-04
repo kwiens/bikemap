@@ -35,14 +35,35 @@ const RIDE: RecordedRide = {
   bounds: [0, 0, 0, 0],
 };
 
-function renderDetail(rides: Partial<RideStoreService>) {
+/** A planned route from a GPX: no times, so no duration. */
+const UNTIMED: RecordedRide = {
+  ...RIDE,
+  endTime: RIDE.startTime,
+  stats: {
+    ...RIDE.stats,
+    elapsedTime: 0,
+    movingTime: 0,
+    avgSpeed: 0,
+    maxSpeed: 0,
+  },
+};
+
+function renderDetail(
+  rides: Partial<RideStoreService>,
+  { ride = RIDE, isImported = false } = {},
+) {
   const platform = createWebPlatform();
   const onDeleted = vi.fn();
   render(
     <PlatformProvider
       services={{ ...platform, rides: { ...platform.rides, ...rides } }}
     >
-      <RideDetail ride={RIDE} onClose={() => {}} onDeleted={onDeleted} />
+      <RideDetail
+        ride={ride}
+        isImported={isImported}
+        onClose={() => {}}
+        onDeleted={onDeleted}
+      />
     </PlatformProvider>,
   );
   const toasts: string[] = [];
@@ -91,5 +112,21 @@ describe('RideDetail', () => {
     await waitFor(() => expect(toasts).toEqual(['Could not rename the ride']));
     expect(screen.getByText('Riverwalk')).toBeTruthy();
     stop();
+  });
+
+  it('shows an untimed route by its shape, before and after it is saved', () => {
+    for (const isImported of [true, false]) {
+      renderDetail({}, { ride: UNTIMED, isImported });
+      expect(screen.getByText('Descent')).toBeTruthy();
+      expect(screen.queryByText('Avg Speed')).toBeNull();
+      expect(screen.queryByText('Moving')).toBeNull();
+      cleanup();
+    }
+  });
+
+  it('shows a recorded ride with its times', () => {
+    renderDetail({});
+    expect(screen.getByText('Avg Speed')).toBeTruthy();
+    expect(screen.queryByText('Descent')).toBeNull();
   });
 });
