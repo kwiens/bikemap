@@ -92,6 +92,9 @@ export function BottomSheet({
   const topSnap = highestSnap(snapPoints);
   const lowestSnap = lowestOf(snapPoints);
   const isScrollable = restingAt === topSnap;
+  // At the peek only the header is on the screen; the body below it must not
+  // take keyboard focus the rider cannot see.
+  const isBodyHidden = restingAt === 'peek';
 
   /** Viewport, safe areas and the header/content heights, read from layout. */
   const readMetrics = useCallback((): SheetMetrics | null => {
@@ -265,6 +268,17 @@ export function BottomSheet({
       opener.focus();
     }
   }, [isOpen, returnFocusRef]);
+
+  // Stepping down to the peek with focus in the body would drop it when the
+  // body turns inert; the handle stays on the screen to take it.
+  useLayoutEffect(() => {
+    const sheet = sheetRef.current;
+    const body = bodyRef.current;
+    if (!isBodyHidden || !sheet || !body) return;
+    if (body.contains(document.activeElement)) {
+      sheet.querySelector<HTMLElement>('[data-sheet-handle]')?.focus();
+    }
+  }, [isBodyHidden]);
 
   // --- Dragging -----------------------------------------------------------
 
@@ -555,6 +569,7 @@ export function BottomSheet({
       </div>
       <div
         ref={bodyRef}
+        inert={isBodyHidden}
         data-scrollable={isScrollable ? '' : undefined}
         className={cn(
           'min-h-0 flex-1 overscroll-contain',

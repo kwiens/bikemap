@@ -220,6 +220,22 @@ describe('BottomSheet', () => {
     expect(onSnap).toHaveBeenLastCalledWith('half');
   });
 
+  it('keeps the body out of the tab order at the peek', () => {
+    const { rerender } = render(<Sheet snap="half" />);
+    const row = screen.getByRole('button', { name: 'Row' });
+    row.focus();
+    expect(document.activeElement).toBe(row);
+
+    rerender(<Sheet snap="peek" />);
+    expect(row.closest('[inert]')).not.toBeNull();
+    expect(document.activeElement).toBe(
+      screen.getByRole('button', { name: 'Expand map menu' }),
+    );
+
+    rerender(<Sheet snap="half" />);
+    expect(row.closest('[inert]')).toBeNull();
+  });
+
   it('marks the full sheet modal and lets its body scroll', () => {
     render(<Sheet snap="full" />);
     expect(screen.getByRole('dialog')).toHaveAttribute('aria-modal', 'true');
