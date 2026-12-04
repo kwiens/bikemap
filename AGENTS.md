@@ -431,6 +431,11 @@ building it. Everything that touches a device capability goes through
   `docs/guides/native-shell.md`). The in-progress checkpoint functions stay
   in `ride-storage.ts`. The saved shapes (`RecordedRide`, `RideSummary`) live
   in `platform/types.ts`, because the host may import only `src/platform`.
+- **`ride-totals.ts`** holds the recording rules shared with the Expo app
+  (accuracy limit, segment gap, auto-pause, distance), which folds its
+  background fixes into lock-screen time and distance. `useRideRecording`
+  takes its constants from there; `useRideRecording.parity.test.ts` fails
+  if the page and the app would show a rider different numbers.
 - **`useKeepAwake(active)`** holds the platform's screen lock; holders are
   counted, so tracking and recording can each hold it.
 - The GPS watch starts on the first explicit opt-in (locate button or Record),

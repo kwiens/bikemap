@@ -225,6 +225,12 @@ function appConfig(config: ConfigContext['config']): ExpoConfig {
           isAndroidForegroundServiceEnabled: true,
         },
       ],
+      // The lock-screen Live Activity while a ride records (README "Lock
+      // screen while recording"): a widget extension target, an App Group
+      // shared with it, and NSSupportsLiveActivities. iOS only; its Android
+      // half is kept out of the build in package.json `expo.autolinking`.
+      // No push updates: the app updates the activity itself.
+      'expo-widgets',
       [
         'expo-build-properties',
         {
