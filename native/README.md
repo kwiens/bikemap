@@ -252,12 +252,24 @@ elements by visible text; DOM ids and data attributes are not exposed on iOS.
 
 Decisions worth knowing before changing `MapShell`:
 
-- **On iOS the WebView is drawn edge to edge**, under the status bar and
-  the home indicator. The page declares `viewport-fit=cover` and pads its
-  controls with `env(safe-area-inset-*)`, so they clear the notch while the
-  map fills the screen. **On Android it is inset by the safe areas**:
-  Android WebViews report those insets inconsistently edge to edge, so
-  going full-bleed there needs device testing first.
+- **The WebView is drawn edge to edge on both platforms**, under the status
+  bar, the notch or punch-hole, and the navigation bar or home indicator, as
+  a native map app's map is. A light scrim under the status bar keeps its
+  dark icons legible over any part of the map. The page keeps its controls
+  clear with its `--safe-*` insets, which apply on every side only when
+  `<html data-edge-to-edge>` says it is inside the app; a browser or PWA lays
+  out as before. iOS reports the insets through `env(safe-area-inset-*)`.
+  Android WebView does too, but only from version 136 (fullscreen) and 144
+  (any size), and Play updates WebView on its own schedule, so on Android
+  the app also passes the insets from `useSafeAreaInsets()` as CSS
+  properties (`src/bridge/safe-area.ts`), at document start and on every
+  change, and the page takes the larger. Contract:
+  `../docs/guides/native-shell.md` "Safe areas".
+- **On Android the app makes room for the keyboard.** Android 15 enforces
+  edge-to-edge, which turns `adjustResize` into a no-op, and a WebView older
+  than 139 does not shrink its viewport for the keyboard either. `MapShell`
+  ends the WebView above the keyboard (React Native's `keyboardDidShow`
+  height plus the navigation bar) and reports a bottom inset of 0 meanwhile.
 - **A dead web process is replaced, not reloaded.** Both platforms kill a
   backgrounded WebView's process under memory pressure, leaving a blank
   view. `MapShell` remounts the WebView when the app is next active. The

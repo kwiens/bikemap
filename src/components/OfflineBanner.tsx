@@ -36,7 +36,7 @@ export function OfflineBanner({
   return (
     <div
       role="status"
-      className="fixed left-1/2 -translate-x-1/2 z-900 top-[calc(4.5rem+env(safe-area-inset-top))] flex items-center gap-2.5 max-w-[calc(100vw-2rem)] bg-black/65 text-white px-4 py-2 rounded-lg shadow-[0_4px_12px_rgba(0,0,0,0.3)] pointer-events-none"
+      className="fixed left-1/2 -translate-x-1/2 z-900 top-[calc(4.5rem+var(--safe-top))] flex items-center gap-2.5 max-w-[calc(100vw-2rem)] bg-black/65 text-white px-4 py-2 rounded-lg shadow-[0_4px_12px_rgba(0,0,0,0.3)] pointer-events-none"
     >
       <FontAwesomeIcon icon={faWifi} className="opacity-60" aria-hidden />
       <span className="text-sm leading-snug">

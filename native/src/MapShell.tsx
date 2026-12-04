@@ -1,10 +1,11 @@
 import * as Linking from 'expo-linking';
 import * as SplashScreen from 'expo-splash-screen';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   AppState,
   BackHandler,
+  Keyboard,
   Platform,
   Pressable,
   StyleSheet,
@@ -31,6 +32,7 @@ import { rideStore } from './adapters/ride-files';
 import { expoShare } from './adapters/share';
 import { documentStartScript, isDocumentStart } from './bridge/document-start';
 import { HOST_INFO, createBridgeHost, type BridgeHost } from './bridge/host';
+import { safeAreaScript } from './bridge/safe-area';
 import { isCancelledLoad, isOfflineError } from './network-errors';
 import { appVariant, appVersion } from './runtime';
 import { isSiteUrl, site, sitePageForLink } from './site';
@@ -76,16 +78,30 @@ type SiteWebView = WebView<object>;
  * The public map in a WebView, with the app answering its bridge commands:
  * GPS, keep-awake, the compass and the share sheet.
  *
- * On iOS the WebView is drawn edge to edge, under the status bar and the home
- * indicator. The page declares `viewport-fit=cover` and pads its controls
- * with `env(safe-area-inset-*)`, which WKWebView reports, so they clear the
- * notch while the map fills the screen. Android stays inset by the safe
- * areas: its WebViews report those insets inconsistently edge to edge, so
- * going full-bleed there needs device testing first.
+ * The WebView fills the screen on both platforms, as a native map app's map
+ * does: the status bar, the notch and the navigation bar or home indicator
+ * are drawn over it. The page keeps its controls clear of them with its
+ * `--safe-*` insets (bridge/safe-area.ts says where those come from), and a
+ * light scrim under the status bar keeps its dark icons legible over any
+ * part of the map.
  */
 export function MapShell() {
-  const safeAreaInsets = useSafeAreaInsets();
-  const insets = Platform.OS === 'ios' ? NO_INSETS : safeAreaInsets;
+  const insets = useSafeAreaInsets();
+  const keyboardHeight = useAndroidKeyboardHeight();
+  // WKWebView reports env(safe-area-inset-*) itself. Android WebView does
+  // only from version 136, so there the app passes what it measured. While
+  // the keyboard is up the WebView ends above it, so nothing is under the
+  // navigation bar.
+  const safeAreaInjection = useMemo(
+    () =>
+      safeAreaScript(
+        Platform.OS === 'android'
+          ? { ...insets, bottom: keyboardHeight > 0 ? 0 : insets.bottom }
+          : null,
+      ),
+    [insets, keyboardHeight],
+  );
+  const safeAreaInjectionRef = useRef(safeAreaInjection);
   const webViewRef = useRef<SiteWebView>(null);
   // Created and disposed by the effect below, so a remount (Fast Refresh,
   // Strict Mode) gets a fresh host instead of a disposed one that would
@@ -103,6 +119,13 @@ export function MapShell() {
   const [isWebProcessDead, setIsWebProcessDead] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
   const [failure, setFailure] = useState<Failure | null>(null);
+
+  // Rotation, a navigation-bar mode change or a split screen moves the
+  // bars; the page hears about it without reloading.
+  useEffect(() => {
+    safeAreaInjectionRef.current = safeAreaInjection;
+    webViewRef.current?.injectJavaScript(safeAreaInjection);
+  }, [safeAreaInjection]);
 
   useEffect(() => {
     const host = createBridgeHost({
@@ -221,6 +244,9 @@ export function MapShell() {
     // fires for history changes inside one document; see document-start.ts.)
     if (isDocumentStart(data)) {
       hostRef.current?.pageReloaded();
+      // Android can run the document-start injection after the page's own
+      // scripts, and the insets may have changed since it was built.
+      webViewRef.current?.injectJavaScript(safeAreaInjectionRef.current);
       return;
     }
     // Commands are accepted only from our own pages: the bridge hands out
@@ -279,26 +305,25 @@ export function MapShell() {
   }, []);
 
   return (
-    <View
-      style={[
-        styles.container,
-        {
-          paddingTop: insets.top,
-          paddingBottom: insets.bottom,
-          paddingLeft: insets.left,
-          paddingRight: insets.right,
-          backgroundColor: site.themeColor,
-        },
-      ]}
-    >
-      <View style={styles.page}>
+    <View style={styles.container}>
+      <View
+        style={[
+          styles.page,
+          // The keyboard and the navigation bar under it.
+          keyboardHeight > 0 && {
+            marginBottom: keyboardHeight + insets.bottom,
+          },
+        ]}
+      >
         <WebView<object>
           key={webViewGeneration}
           ref={webViewRef}
           source={{ uri: startUrl }}
           style={styles.webView}
           injectedJavaScriptObject={INJECTED_OBJECT}
-          injectedJavaScriptBeforeContentLoaded={DOCUMENT_START_SCRIPT}
+          injectedJavaScriptBeforeContentLoaded={
+            DOCUMENT_START_SCRIPT + safeAreaInjection
+          }
           onMessage={handleMessage}
           onLoadEnd={handleLoadEnd}
           onNavigationStateChange={handleNavigationStateChange}
@@ -375,8 +400,42 @@ export function MapShell() {
           </View>
         )}
       </View>
+      <View
+        pointerEvents="none"
+        style={[styles.statusBarScrim, { height: insets.top + SCRIM_FADE }]}
+      />
     </View>
   );
+}
+
+/**
+ * How far the software keyboard reaches above the navigation bar, on
+ * Android; 0 while it is hidden, and always 0 on iOS.
+ *
+ * Android 15 draws every app edge to edge, and then `adjustResize` no longer
+ * shrinks the window for the keyboard: the app has to. WebView 139 and later
+ * would shrink its own visual viewport where the keyboard overlaps it, but an
+ * older WebView does nothing and the keyboard covers the sidebar's search
+ * results. So the WebView ends above the keyboard, as it did before
+ * edge-to-edge. WKWebView handles the keyboard itself.
+ */
+function useAndroidKeyboardHeight(): number {
+  const [height, setHeight] = useState(0);
+  useEffect(() => {
+    if (Platform.OS !== 'android') return;
+    // React Native reports the keyboard's height above the navigation bar
+    // (ReactRootView: ime().bottom - systemBars().bottom), and reports again
+    // when it changes height while open.
+    const shown = Keyboard.addListener('keyboardDidShow', (event) => {
+      setHeight(Math.max(0, event.endCoordinates.height));
+    });
+    const hidden = Keyboard.addListener('keyboardDidHide', () => setHeight(0));
+    return () => {
+      shown.remove();
+      hidden.remove();
+    };
+  }, []);
+  return height;
 }
 
 function hideSplash(): void {
@@ -386,13 +445,24 @@ function hideSplash(): void {
 
 const PAGE_BACKGROUND = '#f3f4f6';
 
-const NO_INSETS = { top: 0, right: 0, bottom: 0, left: 0 };
+/** How far below the status bar the scrim fades out, in dp. */
+const SCRIM_FADE = 12;
 
 const styles = StyleSheet.create({
-  container: { flex: 1 },
-  // Overlays cover the page only, so Android's inset safe areas keep the
-  // theme colour.
+  container: { flex: 1, backgroundColor: PAGE_BACKGROUND },
   page: { flex: 1 },
+  // Dark status bar icons (App.tsx) over a light veil: legible over pale
+  // streets, dark forest and the sidebar's header alike, while the map still
+  // shows through. Android draws its own contrast scrim behind the 3-button
+  // navigation bar, and the gesture handle adapts to what is under it.
+  statusBarScrim: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    backgroundImage:
+      'linear-gradient(to bottom, rgba(255, 255, 255, 0.72) 0%, rgba(255, 255, 255, 0.55) 70%, rgba(255, 255, 255, 0) 100%)',
+  },
   webView: { flex: 1, backgroundColor: PAGE_BACKGROUND },
   cover: {
     position: 'absolute',
