@@ -194,9 +194,16 @@ export function removeStrayTrailDataFromStyle(
   return removeStyleData(style, STYLE_STRAY_LAYER_IDS, STYLE_STRAY_TILESET_IDS);
 }
 
+/** An import of Mapbox Standard (or a Standard variant) as a basemap. */
+function isStandardBasemapImport(
+  styleImport: NonNullable<mapboxgl.StyleSpecification['imports']>[number],
+): boolean {
+  const url = typeof styleImport.url === 'string' ? styleImport.url : '';
+  return /^mapbox:\/\/styles\/mapbox\/standard(?:[-/?]|$)/.test(url);
+}
+
 /**
- * Drop imported basemaps (Mapbox Standard's `basemap` import) from a style
- * that paints its own basemap.
+ * Drop an imported Mapbox Standard basemap from a style that paints its own.
  *
  * The Studio style is a classic style (its own background, roads, labels)
  * that also imports all of Standard underneath. The classic layers cover
@@ -209,8 +216,11 @@ export function removeStrayTrailDataFromStyle(
  * at street zoom, which the classic style's own (hidden) building layer does
  * not replace.
  *
- * A style with no background layer of its own relies on its imports to draw
- * the basemap, so it is returned unchanged.
+ * Only Standard basemap imports go: any other import (a data or overlay
+ * fragment) is something the style means to draw. A style with no
+ * background layer of its own relies on Standard for its basemap, so it is
+ * returned unchanged. When the style fetch fails, the configured URL loads
+ * as is and still pays for Standard.
  */
 export function removeOverdrawnBasemapImports(
   style: mapboxgl.StyleSpecification,
@@ -219,6 +229,11 @@ export function removeOverdrawnBasemapImports(
     (layer) => layer.type === 'background',
   );
   if (!paintsOwnBasemap || !style.imports?.length) return style;
+  const kept = style.imports.filter(
+    (styleImport) => !isStandardBasemapImport(styleImport),
+  );
+  if (kept.length === style.imports.length) return style;
+  if (kept.length > 0) return { ...style, imports: kept };
   const { imports: _overdrawn, ...withoutImports } = style;
   return withoutImports;
 }

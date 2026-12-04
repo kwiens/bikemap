@@ -655,6 +655,10 @@ node scripts/perf/compare.mjs before.json after.json
   self time.
 - Pass `--serial` and `--port` every time: with several emulators running, a
   default would drive someone else's app.
+- Runs start from the map's centre when the harness connects (the city's
+  default view right after the app opens) at zoom 14, and the harness leaves
+  the map there when it finishes. `--center lng,lat` pins another spot.
+  Compare results only between runs that started from the same place.
 
 ## Native map: the plan
 

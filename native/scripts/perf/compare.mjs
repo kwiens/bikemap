@@ -31,6 +31,9 @@ for (const name of Object.keys(after.results)) {
   const b = after.results[name].summary;
   if (!a) continue;
   const cells = METRICS.map(([key, better]) => {
+    // A metric one side could not read (no gfxinfo on that device) has no
+    // difference to report; null would otherwise subtract as 0.
+    if (a[key] == null || b[key] == null) return `${key} n/a`;
     const delta = b[key] - a[key];
     const improved = better === 'higher' ? delta > 0 : delta < 0;
     const sign = delta > 0 ? '+' : '';

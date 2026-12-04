@@ -1410,6 +1410,37 @@ describe('removeOverdrawnBasemapImports', () => {
     expect(removeOverdrawnBasemapImports(style)).toBe(style);
   });
 
+  it('keeps an import that is not the Standard basemap', () => {
+    const overlay = {
+      id: 'trail-overlay',
+      url: 'mapbox://styles/example/trail-overlay',
+    };
+    const style = {
+      version: 8,
+      imports: [standardImport, overlay],
+      sources: {},
+      layers: [{ id: 'land', type: 'background' }],
+    } as unknown as mapboxgl.StyleSpecification;
+
+    expect(removeOverdrawnBasemapImports(style).imports).toEqual([overlay]);
+  });
+
+  it('recognises Standard variants by URL, whatever the import is called', () => {
+    for (const url of [
+      'mapbox://styles/mapbox/standard',
+      'mapbox://styles/mapbox/standard-satellite',
+      'mapbox://styles/mapbox/standard?optimize=true',
+    ]) {
+      const style = {
+        version: 8,
+        imports: [{ id: 'base', url }],
+        sources: {},
+        layers: [{ id: 'land', type: 'background' }],
+      } as unknown as mapboxgl.StyleSpecification;
+      expect(removeOverdrawnBasemapImports(style).imports, url).toBeUndefined();
+    }
+  });
+
   it('leaves a style without imports alone', () => {
     const style = {
       version: 8,

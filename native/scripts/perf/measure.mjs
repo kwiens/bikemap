@@ -16,7 +16,7 @@
 //     [--package com.bikechatt.app.dev] [--runs 5] [--throttle 1]
 //     [--scenarios pan,pinch,fly,sidebar] [--out results.json] [--label name]
 //     [--profile profile-prefix] [--setup 'js expression']
-//     [--expect-url http://localhost:3100/] [--port 9333]
+//     [--expect-url http://localhost:3100/] [--center lng,lat]
 //
 // --setup runs once in the page before measuring: a way to try a change
 // live (a style config, a layer removed) and measure it before writing it.
@@ -50,13 +50,18 @@ const DEVTOOLS_PORT = Number(args.port);
 const SCENARIOS = (args.scenarios ?? 'pan,pinch,fly,sidebar').split(',');
 /** One vsync at 60 Hz. */
 const FRAME_MS = 1000 / 60;
-/** A start view every run returns to, so tiles are cached after warm-up. */
-const START_VIEW = {
-  center: [-85.3097, 35.0456],
-  zoom: 14,
-  bearing: 0,
-  pitch: 0,
-};
+/**
+ * The view every run starts from, so tiles are cached after warm-up. Its
+ * centre is `--center lng,lat`, or else the map's centre when the harness
+ * connects: the city's default view after the app opens, so a Bend build
+ * measures Bend. The harness puts the map back there when it finishes.
+ * Set in main().
+ */
+let START_VIEW = null;
+/** Where the camera flight goes, relative to the start: a few km, as far
+ *  as a selection's fit-to-bounds typically moves. */
+const FLY_OFFSET = [0.0435, -0.0394];
+const START_ZOOM = 14;
 
 function parseArgs(argv) {
   const out = {};
@@ -254,7 +259,7 @@ const scenarios = {
       // A flight that never ends (interrupted, or the map busy) must not
       // hang the harness.
       setTimeout(() => resolve(false), 8000);
-      void map.flyTo({ center: [-85.2662, 35.0062], zoom: 15.5, duration: 2500, essential: true });
+      void map.flyTo({ center: ${JSON.stringify(flyTarget())}, zoom: 15.5, duration: 2500, essential: true });
     })`);
   },
 
@@ -270,6 +275,24 @@ const scenarios = {
     }
   },
 };
+
+function flyTarget() {
+  const [lng, lat] = START_VIEW.center;
+  return [lng + FLY_OFFSET[0], lat + FLY_OFFSET[1]];
+}
+
+function parseCenter(value) {
+  const parts = value.split(',').map(Number);
+  if (
+    parts.length !== 2 ||
+    !parts.every(Number.isFinite) ||
+    Math.abs(parts[0]) > 180 ||
+    Math.abs(parts[1]) > 90
+  ) {
+    throw new Error(`--center must be lng,lat; got "${value}"`);
+  }
+  return parts;
+}
 
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -406,6 +429,15 @@ async function main() {
   const view = await session.evaluate(
     '({ width: window.innerWidth, height: window.innerHeight })',
   );
+  const center = args.center
+    ? parseCenter(args.center)
+    : await session.evaluate(
+        '(() => { const c = window.__map.getCenter(); return [c.lng, c.lat]; })()',
+      );
+  START_VIEW = { center, zoom: START_ZOOM, bearing: 0, pitch: 0 };
+  console.log(
+    `Start view: ${center.map((n) => n.toFixed(4)).join(', ')} at z${START_ZOOM}`,
+  );
 
   const results = {};
   for (const name of SCENARIOS) {
@@ -441,6 +473,11 @@ async function main() {
   if (THROTTLE > 1) {
     await session.send('Emulation.setCPUThrottlingRate', { rate: 1 });
   }
+  // The next invocation takes its start view from where the map is, so
+  // leave it where this one started rather than where the flight ended.
+  await session.evaluate(
+    `void window.__map.jumpTo(${JSON.stringify(START_VIEW)})`,
+  );
   session.close();
   if (args.out) {
     writeFileSync(
@@ -452,6 +489,7 @@ async function main() {
           package: PACKAGE,
           pageUrl: session.pageUrl,
           throttle: THROTTLE,
+          startView: START_VIEW,
           runs: RUNS,
           at: new Date().toISOString(),
           results,
