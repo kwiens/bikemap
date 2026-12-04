@@ -34,6 +34,9 @@ import {
 
 type NotifyCallback = (message: string) => void;
 
+// The Expo app repeats these rules, with MAX_ACCURACY_M, to show riding time
+// and distance on the lock screen (native/src/recording/ride-totals.ts).
+// Change both together.
 // If no GPS point arrives for this long, the app was likely backgrounded
 const BACKGROUND_GAP_THRESHOLD_MS = 15_000;
 const AUTO_PAUSE_SPEED = 0.5; // m/s (~1.1 mph)

@@ -25,6 +25,7 @@ import type {
 import { expoBackgroundLocation } from './adapters/background-location';
 import { expoHeading } from './adapters/heading';
 import { rideJournal } from './adapters/journal-files';
+import { lockScreen } from './adapters/lock-screen';
 import { expoKeepAwake } from './adapters/keep-awake';
 import { expoLocation } from './adapters/location';
 import { rideStore } from './adapters/ride-files';
@@ -110,7 +111,11 @@ export function MapShell() {
       keepAwake: expoKeepAwake,
       heading: expoHeading,
       share: expoShare,
-      recording: { journal: rideJournal, location: expoBackgroundLocation },
+      recording: {
+        journal: rideJournal,
+        location: expoBackgroundLocation,
+        lockScreen,
+      },
       rides: rideStore,
       deliver: (json) => {
         // `receive` exists once the page has used a device service. The

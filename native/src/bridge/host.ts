@@ -29,6 +29,7 @@ import {
   type BackgroundLocationAdapter,
 } from '../recording/controller';
 import type { RideJournal } from '../recording/journal';
+import type { LockScreen } from '../recording/lock-screen';
 import type { HostRideStore, RideStoreResult } from '../rides/store';
 
 export type Stop = () => void;
@@ -80,6 +81,8 @@ export interface BridgeHostOptions {
   recording: {
     journal: RideJournal;
     location: BackgroundLocationAdapter;
+    /** Time and distance on the lock screen while it records. */
+    lockScreen?: LockScreen;
   };
   /** The store of record for saved rides. */
   rides: HostRideStore;
@@ -176,6 +179,7 @@ export function createBridgeHost(options: BridgeHostOptions): BridgeHost {
   const recording = createRecordingController({
     journal: options.recording.journal,
     location: options.recording.location,
+    lockScreen: options.recording.lockScreen,
     send,
     log,
   });
