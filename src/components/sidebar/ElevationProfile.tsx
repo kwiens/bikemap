@@ -786,13 +786,6 @@ export function ElevationProfile() {
   );
 }
 
-const PROFILE_SNAPS: readonly SheetSnap[] = ['peek', 'fit'];
-
-interface ShownProfile {
-  profile: ElevationProfileData;
-  trailName: string;
-}
-
 // Memoized SVG — paths and gradients only rebuild when profile/width changes, not on hover
 const ElevationSvg = React.memo(function ElevationSvg({
   points,
@@ -1044,4 +1037,11 @@ function LocationIndicator({
       style={{ left: `${leftPct}%`, top: `${topPct}%` }}
     />
   );
+}
+
+const PROFILE_SNAPS: readonly SheetSnap[] = ['peek', 'fit'];
+
+interface ShownProfile {
+  profile: ElevationProfileData;
+  trailName: string;
 }

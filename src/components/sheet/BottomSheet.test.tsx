@@ -174,6 +174,32 @@ describe('BottomSheet', () => {
     expect(onClick).toHaveBeenCalledOnce();
   });
 
+  it('lets the next tap through after a touch drag', () => {
+    const onClick = vi.fn();
+    render(
+      <BottomSheet
+        label="Map menu"
+        isOpen
+        snap="half"
+        snapPoints={SNAPS}
+        onSnap={() => {}}
+        header={
+          <button type="button" onClick={onClick}>
+            Header
+          </button>
+        }
+      >
+        <div />
+      </BottomSheet>,
+    );
+    // A touch drag ends without a click of its own...
+    drag(410, 200, 5);
+    // ...so the rider's next tap, a fresh press, must land.
+    fireEvent.pointerDown(screen.getByText('Header'), { pointerId: 2 });
+    fireEvent.click(screen.getByText('Header'));
+    expect(onClick).toHaveBeenCalledOnce();
+  });
+
   it('steps between snaps from the keyboard', async () => {
     const onSnap = vi.fn();
     render(<Sheet snap="half" onSnap={onSnap} />);
@@ -301,5 +327,34 @@ describe('BottomSheet', () => {
     pull(screen.getByText('Stats'));
     await afterReport();
     expect(onSnap).toHaveBeenCalled();
+  });
+
+  it('hands a reversed pull back to the list at the top snap', () => {
+    render(
+      <BottomSheet
+        label="Map menu"
+        isOpen
+        snap="full"
+        snapPoints={SNAPS}
+        onSnap={() => {}}
+        header={<span>Header</span>}
+      >
+        <span>Row</span>
+      </BottomSheet>,
+    );
+    const row = screen.getByText('Row');
+    fireEvent.touchStart(row, { touches: [{ clientX: 100, clientY: 300 }] });
+    // A nudge down from the top is held for a possible sheet drag...
+    expect(
+      fireEvent.touchMove(row, { touches: [{ clientX: 100, clientY: 303 }] }),
+    ).toBe(false);
+    // ...but going back up means scrolling: no longer prevented.
+    expect(
+      fireEvent.touchMove(row, { touches: [{ clientX: 100, clientY: 280 }] }),
+    ).toBe(true);
+    expect(
+      fireEvent.touchMove(row, { touches: [{ clientX: 100, clientY: 250 }] }),
+    ).toBe(true);
+    fireEvent.touchEnd(row, { touches: [] });
   });
 });

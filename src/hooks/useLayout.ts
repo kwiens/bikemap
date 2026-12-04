@@ -43,11 +43,30 @@ export function bottomSheetFor(layout: LayoutState): BottomSheetSlot {
 }
 
 /** Viewport widths below Tailwind's `md` breakpoint lay the panels out as
- *  full-height overlays that close after a selection or an outside tap. */
+ *  bottom sheets that drop to their peek after a selection or an outside tap. */
 const MOBILE_MAX_WIDTH_PX = 767;
 
+let mobileQuery: MediaQueryList | null | undefined;
+
+/**
+ * The phone breakpoint as a media query, where the environment has one
+ * (jsdom does not). Reading it never forces layout, unlike `innerWidth`,
+ * which flushes pending style when a sheet has just moved.
+ */
+export function mobileViewportQuery(): MediaQueryList | null {
+  if (mobileQuery === undefined) {
+    mobileQuery =
+      typeof window.matchMedia === 'function'
+        ? window.matchMedia(`(max-width: ${MOBILE_MAX_WIDTH_PX}px)`)
+        : null;
+  }
+  return mobileQuery;
+}
+
 export function isMobileViewport(): boolean {
-  return window.innerWidth <= MOBILE_MAX_WIDTH_PX;
+  return (
+    mobileViewportQuery()?.matches ?? window.innerWidth <= MOBILE_MAX_WIDTH_PX
+  );
 }
 
 const INITIAL_STATE: LayoutState = {

@@ -21,7 +21,7 @@ export interface DragSample {
 /** How far ahead of the release point the momentum is projected. */
 const PROJECTION_MS = 200;
 /** A release at least this fast (px/ms) always moves on to the next snap. */
-const FLICK_VELOCITY = 0.4;
+const FLICK_VELOCITY_PX_PER_MS = 0.4;
 /** Only the last stretch of a drag says how fast the finger was moving. */
 const VELOCITY_WINDOW_MS = 80;
 /** A finger that rested this long before lifting has no momentum left. */
@@ -48,7 +48,7 @@ export function resolveSnap<Name extends string>(
         : best,
     );
 
-  if (Math.abs(velocityPxPerMs) >= FLICK_VELOCITY) {
+  if (Math.abs(velocityPxPerMs) >= FLICK_VELOCITY_PX_PER_MS) {
     const isDown = velocityPxPerMs > 0;
     const ahead = points.filter((point) =>
       isDown ? point.y > y + 1 : point.y < y - 1,
@@ -114,7 +114,7 @@ export interface SpringEasing {
 }
 
 /** Natural frequency (rad/s): most of the travel is done in ~250 ms. */
-const SPRING_OMEGA = 16.5;
+const SPRING_OMEGA_RAD_PER_S = 16.5;
 /** Settle once the remaining distance is this fraction of the travel. */
 const SPRING_REST = 0.003;
 const SPRING_SAMPLES = 32;
@@ -139,7 +139,7 @@ export function springEasing(
   velocityPxPerMs: number,
   dampingRatio = 0.86,
 ): SpringEasing {
-  const omega = SPRING_OMEGA;
+  const omega = SPRING_OMEGA_RAD_PER_S;
   const zeta = Math.min(1, Math.max(0.1, dampingRatio));
   // Initial speed in travel-fractions per second, capped so a fast flick
   // over a short distance cannot fling the sheet far past its snap.

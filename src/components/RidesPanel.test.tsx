@@ -2,6 +2,7 @@
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import {
+  cleanup,
   render as renderReact,
   screen,
   fireEvent,
@@ -348,10 +349,13 @@ describe('RidesPanel on a phone', () => {
   });
 
   afterEach(async () => {
+    // Unmount first, so a closing sheet's own history.back() lands within
+    // this test and not in the next one.
+    cleanup();
     vi.unstubAllGlobals();
     await act(async () => {
       await new Promise((resolve) => {
-        setTimeout(resolve, 20);
+        setTimeout(resolve, 50);
       });
     });
   });
@@ -380,7 +384,7 @@ describe('RidesPanel on a phone', () => {
     const afterSheetReport = () =>
       act(async () => {
         await new Promise((resolve) => {
-          setTimeout(resolve, 20);
+          setTimeout(resolve, 50);
         });
       });
     fireEvent.keyDown(handle, { key: 'ArrowDown' });
@@ -397,7 +401,7 @@ describe('RidesPanel on a phone', () => {
     await act(async () => {
       window.history.back();
       await new Promise((resolve) => {
-        setTimeout(resolve, 20);
+        setTimeout(resolve, 50);
       });
     });
     expect(getLayout().ridesPanelOpen).toBe(false);

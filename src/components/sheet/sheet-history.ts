@@ -37,6 +37,8 @@ function handlePopState(): void {
   if (isBackPending) {
     isBackPending = false;
     carryEntryUrl();
+    // A sheet opened while our pop was in flight gets its entry now.
+    if (activeKey !== null && !hasEntry) openEntry();
     return;
   }
   const state = window.history.state as Record<string, unknown> | null;
@@ -65,7 +67,25 @@ function ensureListening(): void {
 function activate(key: string): void {
   ensureListening();
   activeKey = key;
-  if (hasEntry) return;
+  // The entry below is not settled until our own pop lands (handlePopState
+  // opens one then).
+  if (hasEntry || isBackPending) return;
+  openEntry();
+}
+
+function openEntry(): void {
+  // A page that reloads on its own sheet entry (a reload, or back from
+  // another page) adopts it: pushing a second one would leave the old one
+  // as a dead back press.
+  const current = (window.history.state as Record<string, unknown> | null)?.[
+    STATE_KEY
+  ];
+  if (typeof current === 'string') {
+    entryId = current;
+    hasEntry = true;
+    entryUrl = currentUrl();
+    return;
+  }
   entryCount += 1;
   entryId = `${Date.now().toString(36)}-${entryCount}`;
   const state = {

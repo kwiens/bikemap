@@ -59,11 +59,16 @@ describe('useBackDismiss', () => {
     expect(window.location.search).toBe('?trail=chalkeye');
   });
 
-  it('closes even when an older entry carries a sheet marker', async () => {
-    // As after a reload with the menu open.
+  it('adopts its own entry after a reload, so one back closes it', async () => {
+    // As after a reload, or back from another page, with the menu open.
+    // The page below, then the sheet entry the page reloaded on.
+    window.history.pushState(null, '');
     window.history.replaceState({ __bikemapSheet: 'old' }, '');
+    const length = window.history.length;
     const onBack = vi.fn();
     renderHook(() => useBackDismiss('menu', true, onBack));
+    // It takes that entry over rather than stacking a second one on it.
+    expect(window.history.length).toBe(length);
     window.history.back();
     await settle();
     expect(onBack).toHaveBeenCalledOnce();

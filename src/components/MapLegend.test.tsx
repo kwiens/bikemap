@@ -3,6 +3,7 @@
 import React from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import {
+  cleanup,
   act,
   render as renderReact,
   screen,
@@ -548,11 +549,14 @@ describe('phone layout', () => {
   });
 
   afterEach(async () => {
+    // Unmount first, so a closing sheet's own history.back() lands within
+    // this test and not in the next one.
+    cleanup();
     vi.unstubAllGlobals();
     // Let a pending history.back() from a closing sheet finish.
     await act(async () => {
       await new Promise((resolve) => {
-        setTimeout(resolve, 20);
+        setTimeout(resolve, 50);
       });
     });
   });
@@ -560,7 +564,7 @@ describe('phone layout', () => {
   async function afterSheetReport() {
     await act(async () => {
       await new Promise((resolve) => {
-        setTimeout(resolve, 20);
+        setTimeout(resolve, 50);
       });
     });
   }
@@ -621,7 +625,7 @@ describe('phone layout', () => {
     await act(async () => {
       window.history.back();
       await new Promise((resolve) => {
-        setTimeout(resolve, 20);
+        setTimeout(resolve, 50);
       });
     });
     expect(getLayout().sidebarOpen).toBe(false);

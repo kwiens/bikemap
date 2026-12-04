@@ -431,8 +431,18 @@ export function BottomSheet({
         if (start.isOwned) begin(start.y, e.timeStamp);
       }
       if (!start.isOwned) return;
+      // Back up past where it started, or sideways, before it became a drag:
+      // the rider meant to scroll, so let the list have the gesture.
+      const isDragging = dragRef.current?.isDragging ?? false;
+      if (
+        (!isDragging && touch.clientY < start.y) ||
+        !move(touch.clientX, touch.clientY, e.timeStamp, start.x)
+      ) {
+        dragRef.current = null;
+        start = null;
+        return;
+      }
       e.preventDefault();
-      move(touch.clientX, touch.clientY, e.timeStamp, start.x);
     };
     const onEnd = (e: TouchEvent) => {
       if (start?.isOwned && end(e.timeStamp) && sheetRef.current) {
@@ -568,12 +578,6 @@ export function BottomSheet({
   );
 }
 
-let nextSheetId = 0;
-
-/** Px a press may wander before it becomes a drag (so taps still tap). */
-const DRAG_SLOP_PX = 6;
-const MAX_SAMPLES = 12;
-
 function translate(y: number): string {
   return `translate3d(0, ${Math.round(y * 10) / 10}px, 0)`;
 }
@@ -583,15 +587,34 @@ function currentY(sheet: HTMLElement): number {
   return translateYOf(getComputedStyle(sheet).transform);
 }
 
-/** The click that ends a drag is not a tap on whatever was under it. */
+/**
+ * The click that ends a drag is not a tap on whatever was under it. A mouse
+ * drag ends in such a click; a touch drag does not, so the swallower is
+ * disarmed by the next press too, or it would eat the rider's next tap.
+ */
 function suppressNextClick(sheet: HTMLElement): void {
   const swallow = (event: MouseEvent) => {
     event.stopPropagation();
     event.preventDefault();
+    disarm();
   };
-  sheet.addEventListener('click', swallow, { capture: true, once: true });
-  setTimeout(() => sheet.removeEventListener('click', swallow, true), 400);
+  const disarm = () => {
+    clearTimeout(timer);
+    sheet.removeEventListener('click', swallow, true);
+    window.removeEventListener('pointerdown', disarm, true);
+  };
+  const timer = setTimeout(disarm, CLICK_SUPPRESS_MS);
+  sheet.addEventListener('click', swallow, true);
+  window.addEventListener('pointerdown', disarm, true);
 }
+
+let nextSheetId = 0;
+
+/** Px a press may wander before it becomes a drag (so taps still tap). */
+const DRAG_SLOP_PX = 6;
+const MAX_SAMPLES = 12;
+/** Ms a finished drag waits for its trailing click before giving up. */
+const CLICK_SUPPRESS_MS = 400;
 
 interface DragState {
   startClientY: number;

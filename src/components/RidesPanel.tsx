@@ -426,8 +426,6 @@ export function RidesPanel() {
   );
 }
 
-const RIDES_SNAPS: readonly SheetSnap[] = ['peek', 'half', 'full'];
-
 function RecordingStat({ value, label }: { value: string; label: string }) {
   return (
     <div className="flex flex-col flex-1">
@@ -438,3 +436,5 @@ function RecordingStat({ value, label }: { value: string; label: string }) {
     </div>
   );
 }
+
+const RIDES_SNAPS: readonly SheetSnap[] = ['peek', 'half', 'full'];
