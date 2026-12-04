@@ -4,7 +4,8 @@
 // there the module is absent and these do nothing.
 
 import { requireOptionalNativeModule, type NativeModule } from 'expo';
-import { isShortcutAction, shortcutLink } from '../links';
+import { isLaunchAction } from '@bikemap/platform/native/protocol';
+import { shortcutLink } from '../links';
 import { site } from '../site';
 
 type ShortcutEvents = { onShortcut: () => void };
@@ -19,7 +20,7 @@ const shortcuts =
 /** The link for the quick action waiting to be handled, once. */
 export function takeShortcutLink(): string | null {
   const type = shortcuts?.takePendingShortcut() ?? null;
-  return isShortcutAction(type) ? shortcutLink(site.scheme, type) : null;
+  return isLaunchAction(type) ? shortcutLink(site.scheme, type) : null;
 }
 
 /** Called when a quick action is chosen while the app runs. */

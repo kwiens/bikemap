@@ -1,11 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
-  SHORTCUTS,
-  incomingLink,
-  isShortcutAction,
-  shortcutLink,
-  siteUrlForLink,
-} from './links';
+  LAUNCH_ACTIONS,
+  isLaunchAction,
+} from '@bikemap/platform/native/protocol';
+import { SHORTCUTS, incomingLink, shortcutLink, siteUrlForLink } from './links';
 
 const ORIGIN = 'https://www.bikechatt.com';
 const TARGET = {
@@ -72,10 +70,10 @@ describe('siteUrlForLink', () => {
 });
 
 describe('home-screen shortcuts', () => {
-  it('defines the two shortcuts', () => {
+  it('has a shortcut for every launch action the page knows, and no other', () => {
+    // shortcuts.json is read as plain JSON: nothing else checks its actions.
     expect(SHORTCUTS.map((shortcut) => shortcut.action)).toEqual([
-      'record',
-      'trails-near-me',
+      ...LAUNCH_ACTIONS,
     ]);
   });
 
@@ -96,10 +94,10 @@ describe('home-screen shortcuts', () => {
   );
 
   it('knows only its own actions', () => {
-    expect(isShortcutAction('record')).toBe(true);
-    expect(isShortcutAction('trails-near-me')).toBe(true);
-    expect(isShortcutAction('delete')).toBe(false);
-    expect(isShortcutAction(null)).toBe(false);
+    expect(isLaunchAction('record')).toBe(true);
+    expect(isLaunchAction('trails-near-me')).toBe(true);
+    expect(isLaunchAction('delete')).toBe(false);
+    expect(isLaunchAction(null)).toBe(false);
   });
 });
 

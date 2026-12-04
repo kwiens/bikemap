@@ -362,8 +362,9 @@ if more are waiting the host follows the answer with `import/ready`.
 latitude or longitude off the globe are dropped; elevations outside
 −500…9000 m and times before 1990 or after tomorrow are ignored; times are
 kept only if every point has one and they never run backwards. A track past
-50,000 points is thinned evenly, keeping each segment's ends. Fewer than two
-usable points is "no track".
+50,000 points is thinned evenly across its whole length, keeping each
+segment's last point when the budget allows and always the track's last.
+Fewer than two usable points is "no track".
 
 **An import is a ride, unsaved.** `rideFromImportedFile`
 (`src/utils/gpx-import.ts`) builds a `RecordedRide` in memory, and the
@@ -374,8 +375,14 @@ it. A ride rather than a kind of its own because the rider's question is the
 same ("show me this track, keep it if I want it"), and every view, the
 store, the GPX export and the host's validation already speak `RecordedRide`.
 A planned route with no times keeps its distance and climbing and has a
-duration of zero (every point carries the import time); a file with no
-elevations takes them from the cached terrain tiles where they cover it.
+duration of zero (every point carries the import time). It is shown by its
+shape (distance, climbing, descent) and exported without times, before and
+after it is saved: both follow from `elapsedTime` being 0, not from where
+the ride came from. A timed track's moving time counts every interval in
+which it covered ground, in full, rather than the recorder's 30 s cap per
+interval, which would make a once-a-minute log look twice as fast. A file
+with no elevations takes them from the cached terrain tiles where they
+cover it.
 While a ride is recording, a file is turned away with a toast: the map is
 showing the recording.
 

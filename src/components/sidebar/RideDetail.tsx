@@ -47,6 +47,9 @@ export function RideDetail({
   const [currentName, setCurrentName] = useState(ride.name);
   const [isSaving, setIsSaving] = useState(false);
   const { share, rides } = usePlatform();
+  // From the ride itself, so a planned route keeps this view once saved: a
+  // recorded ride of two or more points always has elapsed time.
+  const hasTimes = ride.stats.elapsedTime > 0;
 
   const handleSave = async () => {
     if (isSaving) return;
@@ -87,7 +90,13 @@ export function RideDetail({
     const outcome = await share.exportFile({
       filename: `${slugify(currentName)}.gpx`,
       mimeType: 'application/gpx+xml',
-      content: buildRideGpx({ name: currentName, points: ride.points }),
+      content: buildRideGpx({
+        name: currentName,
+        points: ride.points,
+        // An untimed route's points carry the time it was imported, which
+        // is not something the file said.
+        includeTimes: hasTimes,
+      }),
     });
     if (outcome === 'failed') {
       dispatchMapEvent(MAP_EVENTS.TOAST, { message: 'Could not export GPX' });
@@ -123,8 +132,6 @@ export function RideDetail({
   });
 
   const { stats } = ride;
-  // Only an imported route can lack times; a recorded ride always has them.
-  const hasTimes = !isImported || stats.elapsedTime > 0;
 
   return (
     <div className="p-3">

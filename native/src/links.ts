@@ -3,6 +3,7 @@
 // become a page on the site for the WebView to open. Files opened with the
 // app arrive as links too, and so do the home-screen shortcuts.
 
+import type { LaunchAction } from '@bikemap/platform/native/protocol';
 import shortcutData from '../shortcuts.json';
 
 export interface LinkTarget {
@@ -71,10 +72,10 @@ export function siteUrlForLink(
 // acts on once (src/utils/launch-action.ts in the web app). app.config.ts
 // builds the Android shortcuts and the iOS quick actions from the same file.
 
-export type ShortcutAction = 'record' | 'trails-near-me';
-
 export interface Shortcut {
-  action: ShortcutAction;
+  /** One of the page's launch actions (`LAUNCH_ACTIONS` in the protocol);
+   *  links.test.ts checks shortcuts.json against that list. */
+  action: LaunchAction;
   title: string;
   /** SF Symbol for the iOS quick action. */
   iosSymbol: string;
@@ -85,12 +86,8 @@ export interface Shortcut {
 export const SHORTCUTS = shortcutData as readonly Shortcut[];
 
 /** The link a shortcut opens, in the app's own scheme. */
-export function shortcutLink(scheme: string, action: ShortcutAction): string {
+export function shortcutLink(scheme: string, action: LaunchAction): string {
   return `${scheme}:///?action=${action}`;
-}
-
-export function isShortcutAction(value: unknown): value is ShortcutAction {
-  return SHORTCUTS.some((shortcut) => shortcut.action === value);
 }
 
 // ---------------------------------------------------------------------------

@@ -119,8 +119,11 @@ export function RideHistory({
           </div>
           <div className="text-xs text-gray-500 mt-1 ml-7">
             {formatDate(s.startTime)} &middot;{' '}
-            {formatDistance(s.stats.distance)} &middot;{' '}
-            {formatDurationShort(s.stats.elapsedTime)}
+            {formatDistance(s.stats.distance)}
+            {/* A planned route (an untimed GPX) has no duration. */}
+            {s.stats.elapsedTime > 0 && (
+              <> &middot; {formatDurationShort(s.stats.elapsedTime)}</>
+            )}
             {s.stats.elevationGain > 0 && (
               <> &middot; &uarr;{formatElevation(s.stats.elevationGain)}</>
             )}

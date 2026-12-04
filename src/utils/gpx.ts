@@ -67,6 +67,9 @@ export interface GpxRoute {
 export interface RideGpxInput {
   name: string;
   points: StoredRidePoint[];
+  /** Write each point's time. Off for an untimed route, whose points carry
+   *  only the time it was imported. Defaults to on. */
+  includeTimes?: boolean;
 }
 
 export function buildRideGpx(input: RideGpxInput): string {
@@ -78,10 +81,14 @@ export function buildRideGpx(input: RideGpxInput): string {
           if (p.altitude !== null) {
             children.push(`        <ele>${p.altitude.toFixed(1)}</ele>`);
           }
-          children.push(
-            `        <time>${new Date(p.timestamp).toISOString()}</time>`,
-          );
-          return `      <trkpt lat="${p.lat}" lon="${p.lng}">\n${children.join('\n')}\n      </trkpt>`;
+          if (input.includeTimes !== false) {
+            children.push(
+              `        <time>${new Date(p.timestamp).toISOString()}</time>`,
+            );
+          }
+          return children.length > 0
+            ? `      <trkpt lat="${p.lat}" lon="${p.lng}">\n${children.join('\n')}\n      </trkpt>`
+            : `      <trkpt lat="${p.lat}" lon="${p.lng}"/>`;
         })
         .join('\n');
       return `    <trkseg>\n${trkpts}\n    </trkseg>`;
@@ -248,7 +255,16 @@ export function parseGpx(
     segments = childGroups(root, 'rte', null, 'rtept');
   }
   const total = segments.reduce((count, segment) => count + segment.length, 0);
-  const stride = Math.max(1, Math.ceil(total / Math.max(2, maxPoints)));
+  const budget = Math.max(2, maxPoints);
+  // A thinned track keeps each segment's last point as well as every
+  // stride-th one, so those ends come out of the budget first; otherwise a
+  // file of many short segments would fill it before the track ends. With
+  // too many segments for that, only the track's own last point is kept.
+  const segmentCount = segments.filter((segment) => segment.length > 0).length;
+  const keepsSegmentEnds = segmentCount * 2 <= budget;
+  const reserved = keepsSegmentEnds ? segmentCount : 1;
+  const stride =
+    total <= budget ? 1 : Math.ceil(total / Math.max(1, budget - reserved));
 
   const points: GpxPoint[] = [];
   let index = 0;
@@ -258,9 +274,10 @@ export function parseGpx(
   for (const segment of segments) {
     let isFirstOfSegment = points.length > 0;
     for (let i = 0; i < segment.length; i++, index++) {
-      // Keep every stride-th point and each segment's last, so the thinned
-      // line still reaches the ends.
-      if (index % stride !== 0 && i !== segment.length - 1) continue;
+      const isEnd = keepsSegmentEnds
+        ? i === segment.length - 1
+        : index === total - 1;
+      if (index % stride !== 0 && !isEnd) continue;
       const point = readPoint(segment[i], now);
       if (!point) continue;
       if (point.timestamp === null || point.timestamp < lastTime) {

@@ -3,11 +3,8 @@
 // action runs once per page load, and only inside the app: a link on the web
 // must not start a ride recording.
 
+import { isLaunchAction, type LaunchAction } from '@/platform/native/protocol';
 import { isInsideNativeShell } from '@/platform/native/transport';
-
-export type LaunchAction = 'record' | 'trails-near-me';
-
-const LAUNCH_ACTIONS: readonly LaunchAction[] = ['record', 'trails-near-me'];
 
 let pending: Set<LaunchAction> | null = null;
 
@@ -38,12 +35,7 @@ function readLaunchActions(): Set<LaunchAction> {
     '',
     `${url.pathname}${url.search}${url.hash}`,
   );
-  if (
-    isInsideNativeShell() &&
-    LAUNCH_ACTIONS.includes(action as LaunchAction)
-  ) {
-    pending.add(action as LaunchAction);
-  }
+  if (isInsideNativeShell() && isLaunchAction(action)) pending.add(action);
   return pending;
 }
 

@@ -174,6 +174,20 @@ describe('buildRideGpx', () => {
     expect(gpx.match(/<trkseg>/g)).toHaveLength(2);
     expect(gpx.match(/<\/trkseg>/g)).toHaveLength(2);
   });
+
+  it('leaves out times an untimed route never had', () => {
+    const gpx = buildRideGpx({
+      name: 'Planned',
+      includeTimes: false,
+      points: [
+        { lng: -85.3, lat: 35, altitude: 200, timestamp: 1000 },
+        { lng: -85.3, lat: 35.001, altitude: null, timestamp: 1000 },
+      ],
+    });
+    expect(gpx).not.toContain('<time>');
+    expect(gpx).toContain('<ele>200.0</ele>');
+    expect(gpx).toContain('<trkpt lat="35.001" lon="-85.3"/>');
+  });
 });
 
 describe('buildProfileGpx', () => {

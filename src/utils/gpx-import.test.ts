@@ -157,14 +157,34 @@ describe('parseGpx', () => {
     expect(result.gpx.points.at(-1)?.lat).toBe(10.1);
   });
 
-  it('never keeps more than the bound, however the segments are cut', () => {
-    const segments = Array.from(
-      { length: 300 },
-      (_, i) => `<trkseg>${trkpt(i / 1000, 0)}</trkseg>`,
-    ).join('');
-    const result = parseGpx(gpx(`<trk>${segments}</trk>`), { maxPoints: 50 });
-    expect(result.ok && result.gpx.points.length).toBe(50);
-    expect(result.ok && result.gpx.wasThinned).toBe(true);
+  it.each([
+    ['one-point segments', 300, 1, 50],
+    // Three-point segments: keeping every segment's end would fill the
+    // budget three quarters of the way along.
+    ['short segments', 333, 3, 500],
+    ['a few long segments', 4, 400, 100],
+  ])(
+    'thins %s across the whole track, within the bound',
+    (_label, segmentCount, perSegment, maxPoints) => {
+      let n = 0;
+      const segments = Array.from({ length: segmentCount }, () => {
+        const points = Array.from({ length: perSegment }, () =>
+          trkpt(10 + n++ / 100_000, 0),
+        ).join('');
+        return `<trkseg>${points}</trkseg>`;
+      }).join('');
+      const result = parseGpx(gpx(`<trk>${segments}</trk>`), { maxPoints });
+      expect(result.ok).toBe(true);
+      if (!result.ok) return;
+      expect(result.gpx.wasThinned).toBe(true);
+      expect(result.gpx.points.length).toBeLessThanOrEqual(maxPoints);
+      expect(result.gpx.points[0].lat).toBe(10);
+      // The last point of the file, not one three quarters of the way in.
+      expect(result.gpx.points.at(-1)?.lat).toBe(10 + (n - 1) / 100_000);
+    },
+  );
+
+  it('keeps the default bound well above a long ride', () => {
     expect(MAX_GPX_POINTS).toBeGreaterThan(10_000);
   });
 
@@ -211,6 +231,30 @@ describe('rideFromImportedFile', () => {
     expect(ride.stats.elapsedTime).toBe(10 * 60 * 1000);
     expect(ride.bounds).toEqual([-85, 35, -85, 35.01]);
     expect(ride.id).toMatch(/^[0-9a-f-]{36}$/);
+  });
+
+  it('times a sparsely logged track by its real intervals', async () => {
+    // A point a minute, about 600 m apart (10 m/s), then a 5-minute stop.
+    const t = (minute: number) =>
+      `<time>${new Date(Date.UTC(2026, 10, 1, 10, minute)).toISOString()}</time>`;
+    const result = await rideFromImportedFile(
+      file(
+        gpx(`<trk><trkseg>
+          ${trkpt(35, -85, t(0))}
+          ${trkpt(35.0054, -85, t(1))}
+          ${trkpt(35.0108, -85, t(2))}
+          ${trkpt(35.0108, -85, t(7))}
+        </trkseg></trk>`),
+      ),
+      { now: NOW },
+    );
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    const { stats } = result.ride;
+    expect(stats.elapsedTime).toBe(7 * 60 * 1000);
+    expect(stats.movingTime).toBe(2 * 60 * 1000);
+    expect(stats.avgSpeed).toBeGreaterThan(9.9);
+    expect(stats.avgSpeed).toBeLessThan(10.1);
   });
 
   it('gives an untimed route the import time and fills its elevations', async () => {

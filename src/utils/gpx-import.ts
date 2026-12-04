@@ -5,7 +5,15 @@ import type { RecordedRide, StoredRidePoint } from '@/data/ride';
 import { MAX_IMPORT_BYTES } from '@/platform/native/protocol';
 import type { ImportedFile } from '@/platform/types';
 import { parseGpx, type GpxPoint } from './gpx';
-import { computeBounds, computeRideStats } from './ride-stats';
+import {
+  computeBounds,
+  computeRideStats,
+  haversineDistance,
+} from './ride-stats';
+
+/** Slower than this between two points is a stop (the recorder's own
+ *  threshold, about 1 mph). */
+const MOVING_SPEED_MPS = 0.5;
 
 export type GpxImportResult =
   | { ok: true; ride: RecordedRide; wasThinned: boolean }
@@ -54,6 +62,11 @@ export async function rideFromImportedFile(
     points = await fillElevations(points).catch(() => points);
   }
   const stats = computeRideStats(points);
+  if (stats.elapsedTime > 0) {
+    stats.movingTime = movingTimeOf(points);
+    stats.avgSpeed =
+      stats.movingTime > 0 ? stats.distance / (stats.movingTime / 1000) : 0;
+  }
   const bounds = computeBounds(points);
   if (!bounds) return { ok: false, message: `${label} has no track to show` };
 
@@ -83,6 +96,33 @@ function storedPoint(point: GpxPoint, now: number): StoredRidePoint {
   };
   if (point.segmentStart) stored.segmentStart = true;
   return stored;
+}
+
+/**
+ * Time spent moving: every interval between two points that covered ground
+ * at walking pace or faster, counted in full. The recorder's own measure
+ * caps each interval at 30 s, because a longer one means the phone lost the
+ * ride; a GPX logged once a minute is not that, and the cap made such a
+ * track look twice as fast.
+ */
+function movingTimeOf(points: StoredRidePoint[]): number {
+  let movingMs = 0;
+  for (let i = 1; i < points.length; i++) {
+    const point = points[i];
+    if (point.segmentStart) continue;
+    const previous = points[i - 1];
+    const intervalMs = point.timestamp - previous.timestamp;
+    if (intervalMs <= 0) continue;
+    const meters = haversineDistance(
+      previous.lat,
+      previous.lng,
+      point.lat,
+      point.lng,
+    );
+    if (meters / (intervalMs / 1000) >= MOVING_SPEED_MPS)
+      movingMs += intervalMs;
+  }
+  return movingMs;
 }
 
 function nameFromFile(name: string): string {

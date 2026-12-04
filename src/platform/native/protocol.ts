@@ -393,6 +393,19 @@ export function parseRide(value: unknown): RecordedRide | null {
 }
 
 // ---------------------------------------------------------------------------
+// Launch actions: what a home-screen shortcut opens the map to do, as
+// `?action=` on the page's address. The app's shortcuts (native/shortcuts.json,
+// checked against this list) and the page (src/utils/launch-action.ts) both
+// take them from here.
+
+export const LAUNCH_ACTIONS = ['record', 'trails-near-me'] as const;
+export type LaunchAction = (typeof LAUNCH_ACTIONS)[number];
+
+export function isLaunchAction(value: unknown): value is LaunchAction {
+  return LAUNCH_ACTIONS.includes(value as LaunchAction);
+}
+
+// ---------------------------------------------------------------------------
 // Imported files. The host enforces the byte bound before it reads anything;
 // the page checks it again, since the bridge is the only thing between them.
 
