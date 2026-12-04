@@ -380,8 +380,17 @@ Check these first, in a preview build with the page open in `chrome://inspect`
   on Android 15+, where edge-to-edge is enforced.
 - **Android without altitude.** Indoors on Wi-Fi positioning, the elevation
   of a recorded ride does not dip to 0.
-- **Old Android WebViews.** Mapbox GL JS needs WebGL2; a device whose System
-  WebView has not been updated may show an empty map.
+- **Old engines.** The site is built for Chrome 111 and Safari 16.4, below
+  which it can fail to run at all, and React Native installs on iOS 15.1 and
+  Android 7. On the first page load the app reads the engine
+  (`src/webview-engine.ts`: the System WebView's Chromium version from its
+  user agent on Android, the OS version on iOS) and, below the floor, covers
+  the map with an explanation, "Open the Play Store" on Android, and
+  "Continue anyway". Check it on an emulator image with an old WebView (or
+  with the minimum raised temporarily): the screen appears once, the store
+  button opens Android System WebView's listing on Android 10 and later and
+  Chrome's on Android 7–9 (where Chrome is the WebView), and "Continue
+  anyway" leaves the map usable.
 - **Saved rides move into the app.** Install a build without `rides` (or use
   the browser site's data in the same WebView), save a ride, then install
   this build: the ride list shows it, and `Documents/rides` (download the

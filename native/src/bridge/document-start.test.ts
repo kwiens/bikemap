@@ -3,7 +3,7 @@ import {
   decodePageEvent,
   isCompatibleHost,
 } from '@bikemap/platform/native/protocol';
-import { documentStartScript, isDocumentStart } from './document-start';
+import { documentStartScript, readDocumentStart } from './document-start';
 import { HOST_INFO, decodeCommand } from './host';
 
 const DOCUMENT_START_SCRIPT = documentStartScript(HOST_INFO);
@@ -12,6 +12,7 @@ interface FakeWindow {
   __bikemapAppDocumentAnnounced?: boolean;
   __bikemapNative?: Record<string, unknown>;
   ReactNativeWebView?: { postMessage: (data: string) => void };
+  navigator?: { userAgent?: string };
 }
 
 /** Run the injected script against a stand-in for the page's `window`. */
@@ -28,7 +29,7 @@ describe('document start', () => {
     inject(window);
     inject(window);
     expect(posted).toHaveLength(1);
-    expect(isDocumentStart(posted[0])).toBe(true);
+    expect(readDocumentStart(posted[0])).not.toBeNull();
   });
 
   it('announces again in the next document', () => {
@@ -64,12 +65,35 @@ describe('document start', () => {
     expect(isCompatibleHost(window.__bikemapNative)).toBe(true);
   });
 
+  it('reports the WebView user agent, for the engine check', () => {
+    const posted: string[] = [];
+    inject({
+      ReactNativeWebView: { postMessage: (d) => posted.push(d) },
+      navigator: { userAgent: 'Mozilla/5.0 ... Chrome/95.0.4638.74 Mobile' },
+    });
+    expect(readDocumentStart(posted[0])).toEqual({
+      userAgent: 'Mozilla/5.0 ... Chrome/95.0.4638.74 Mobile',
+    });
+  });
+
+  it('reports an empty user agent rather than failing without one', () => {
+    const posted: string[] = [];
+    inject({ ReactNativeWebView: { postMessage: (d) => posted.push(d) } });
+    expect(readDocumentStart(posted[0])).toEqual({ userAgent: '' });
+  });
+
   it('recognises nothing else', () => {
-    expect(isDocumentStart('')).toBe(false);
+    expect(readDocumentStart('')).toBeNull();
+    expect(readDocumentStart('document-start')).toBeNull();
     expect(
-      isDocumentStart(
+      readDocumentStart(
         JSON.stringify({ source: 'bikemap', v: 1, type: 'keepAwake/acquire' }),
       ),
-    ).toBe(false);
+    ).toBeNull();
+    expect(
+      readDocumentStart(
+        JSON.stringify({ source: 'bikemap', type: 'document-start' }),
+      ),
+    ).toBeNull();
   });
 });
