@@ -68,7 +68,8 @@ those draw. That is the browser and the SDK honouring Mapbox's own cache
 headers, not us.
 
 An offline basemap belongs with the move to MapLibre and self-hosted tiles
-(`native/README.md`, "Native map: the plan").
+(`native/README.md`, "Native map: the plan"). The plan for it is
+[docs/plans/offline-basemap.md](../plans/offline-basemap.md).
 
 ## The service worker (`public/sw.js`)
 
