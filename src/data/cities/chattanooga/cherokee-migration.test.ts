@@ -27,7 +27,12 @@ const profile = JSON.parse(
 ) as unknown;
 
 describe('Cherokee Trail geometry repair migration', () => {
-  it('keeps its forward repair in sync with the prepared artifacts', () => {
+  // The migration is immutable, but measurements are not: they are re-derived
+  // whenever the measuring code changes, and an existing database catches up
+  // through `pnpm backfill:elevation -- --force`. So it must agree with the
+  // prepared import on what it imported — the line, bounds and identity — not
+  // on the numbers measured from it.
+  it('keeps its forward repair in sync with the prepared geometry', () => {
     const repair = repairData[0];
     const feature = collection.features.find(
       (candidate) => candidate.properties.Trail === repair.trailName,
@@ -35,15 +40,10 @@ describe('Cherokee Trail geometry repair migration', () => {
     const measurement = measurementsJson['Cherokee Trail'];
 
     expect(repairData).toHaveLength(1);
+    expect(profile).toBeTruthy();
     expect(repair).toEqual(
       expect.objectContaining({
         bounds: measurement.defaultBounds,
-        distance: measurement.distance,
-        elevationGain: measurement.elevationGain,
-        elevationLoss: measurement.elevationLoss,
-        elevationMax: measurement.elevationMax,
-        elevationMin: measurement.elevationMin,
-        elevationProfile: profile,
         geom: feature?.geometry,
         trailName: 'Cherokee Trail',
       }),

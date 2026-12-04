@@ -109,11 +109,24 @@ export async function loadProfile(
   }
 }
 
+function findCuratedTrail(trailName: string) {
+  return getMountainBikeTrails().find((item) => item.trailName === trailName);
+}
+
 function profileSlug(trailName: string): string {
-  const trail = getMountainBikeTrails().find(
-    (item) => item.trailName === trailName,
-  );
+  const trail = findCuratedTrail(trailName);
   return trail ? slugForTrail(trail) : slugify(trailName);
+}
+
+/**
+ * The name riders see for a curated trail — the same one the sidebar lists.
+ *
+ * A curated trail is selected by `trailName`, its stable key, but labelled by
+ * `displayName`. Renaming a saved trail in the admin changes only `trailName`,
+ * so titling the pane by the key put two names for one trail on screen.
+ */
+function curatedDisplayName(trailName: string): string {
+  return findCuratedTrail(trailName)?.displayName || trailName;
 }
 
 /**
@@ -256,14 +269,20 @@ export function downsampleStops(
 // Profile data cache to avoid refetching on revisit
 const profileCache = new Map<string, ElevationProfileData>();
 
-function gpxExport(profile: ElevationProfileData): ExportFile {
+/**
+ * `name` is the title the pane shows, not `profile.trail`: a stored profile
+ * carries the trail's `trailName` key, which stops matching what riders see
+ * once a curator renames the trail.
+ */
+function gpxExport(profile: ElevationProfileData, name: string): ExportFile {
   return {
-    filename: `${slugify(profile.trail)}.gpx`,
+    filename: `${slugify(name)}.gpx`,
     mimeType: 'application/gpx+xml',
     content: buildProfileGpx(
-      profile.trail,
+      name,
       profile.profile,
       profile.geometryGapDetails,
+      profile.branches,
     ),
   };
 }
@@ -331,6 +350,10 @@ export function ElevationProfile() {
         ? loadedTrail.profile
         : rideProfile;
   const liveTrailName = curatedTrail ?? ride?.name ?? liveProfile?.trail;
+  // OSM ways and rides have only one name; a curated trail shows its own.
+  const liveTrailLabel = curatedTrail
+    ? curatedDisplayName(curatedTrail)
+    : liveTrailName;
   const isShowingLive =
     !!liveTrailName && !!liveProfile && liveProfile.profile.length >= 2;
   // A phone sheet slides away after its selection is cleared, so it keeps
@@ -339,17 +362,31 @@ export function ElevationProfile() {
   if (
     isShowingLive &&
     (lastShown?.profile !== liveProfile ||
-      lastShown.trailName !== liveTrailName)
+      lastShown.trailName !== liveTrailName ||
+      lastShown.trailLabel !== liveTrailLabel)
   ) {
-    setLastShown({ profile: liveProfile, trailName: liveTrailName });
+    setLastShown({
+      profile: liveProfile,
+      trailName: liveTrailName,
+      trailLabel: liveTrailLabel,
+    });
   }
   const shown = isShowingLive
-    ? { profile: liveProfile, trailName: liveTrailName }
+    ? {
+        profile: liveProfile,
+        trailName: liveTrailName,
+        trailLabel: liveTrailLabel,
+      }
     : isPhone
       ? lastShown
-      : { profile: liveProfile, trailName: liveTrailName };
+      : {
+          profile: liveProfile,
+          trailName: liveTrailName,
+          trailLabel: liveTrailLabel,
+        };
   const profile = shown?.profile;
   const trailName = shown?.trailName;
+  const trailLabel = shown?.trailLabel;
   const [hover, setHover] = useState<number | string | null>(null);
   const hoverIndex = typeof hover === 'number' ? hover : null;
   const [locationIndex, setLocationIndex] = useState<number | null>(null);
@@ -556,6 +593,7 @@ export function ElevationProfile() {
   if (!hasProfile || !profile) return isPhone ? phoneSheet(null, null) : null;
 
   const points = profile.profile;
+  const title = trailLabel ?? profile.trail;
 
   // Mountain icon toggle button (visible when collapsed)
   if (collapsed && !isPhone) {
@@ -582,11 +620,11 @@ export function ElevationProfile() {
             onClick={() => setRidesPanelOpen(true)}
             className="block min-h-12 max-w-full cursor-pointer truncate text-left text-sm font-semibold text-blue-600 hover:text-blue-700 hover:underline"
           >
-            {trailName}
+            {title}
           </button>
         ) : (
           <span className="block truncate text-sm font-semibold text-gray-800">
-            {trailName}
+            {title}
           </span>
         )}
         {!isShowingActions && (
@@ -653,7 +691,9 @@ export function ElevationProfile() {
             type="button"
             className={PANE_ACTION_CLASS}
             onClick={async () => {
-              if ((await share.exportFile(gpxExport(profile))) === 'failed') {
+              if (
+                (await share.exportFile(gpxExport(profile, title))) === 'failed'
+              ) {
                 dispatchMapEvent(MAP_EVENTS.TOAST, {
                   message: 'Could not export GPX',
                 });
@@ -708,6 +748,7 @@ export function ElevationProfile() {
               points={points}
               gradeColors={gradeColors}
               profile={profile}
+              trailLabel={title}
               chart={chart}
               chartWidth={chartWidth}
               svgRef={svgRef}
@@ -791,6 +832,7 @@ const ElevationSvg = React.memo(function ElevationSvg({
   points,
   gradeColors,
   profile,
+  trailLabel,
   chart,
   chartWidth,
   svgRef,
@@ -803,6 +845,7 @@ const ElevationSvg = React.memo(function ElevationSvg({
   points: [number, number, number, number][];
   gradeColors: string[];
   profile: ElevationProfileData;
+  trailLabel: string;
   chart: ElevationChartLayout;
   chartWidth: number;
   svgRef: React.RefObject<SVGSVGElement | null>;
@@ -853,7 +896,7 @@ const ElevationSvg = React.memo(function ElevationSvg({
       preserveAspectRatio="none"
       ref={svgRef}
       role="img"
-      aria-label={`Elevation profile for ${profile.trail}`}
+      aria-label={`Elevation profile for ${trailLabel}`}
       aria-describedby={chart.breaks.length > 0 ? descriptionId : undefined}
     >
       {chart.breaks.length > 0 && (
@@ -1044,4 +1087,5 @@ const PROFILE_SNAPS: readonly SheetSnap[] = ['peek', 'fit'];
 interface ShownProfile {
   profile: ElevationProfileData;
   trailName: string;
+  trailLabel: string | undefined;
 }

@@ -214,16 +214,33 @@ describe('Chattanooga elevation regressions', () => {
   };
 
   it.each([
-    { name: 'BLUE Trail', gaps: [3165, 4588, 4828, 10846], sections: 5 },
-    { name: 'ADA Accessible Trail', gaps: [243], sections: 2 },
+    {
+      name: 'BLUE Trail',
+      branches: 0,
+      gaps: [3165, 4588, 4828, 10846],
+      sections: 5,
+    },
+    { name: 'ADA Accessible Trail', branches: 0, gaps: [243], sections: 2 },
+    // A three-way junction is walked along its longest route; the shorter arm
+    // is a branch rather than a 0 ft break in the chart.
     {
       name: 'Crabtree Farm Trail Connection',
-      gaps: [0, 285, 620],
-      sections: 4,
+      branches: 1,
+      gaps: [285],
+      sections: 2,
+    },
+    // The main line starts partway along a short ramp crossing it.
+    { name: 'Brainard Levee Trail', branches: 1, gaps: undefined, sections: 1 },
+    // A spur leaves the middle of the greenway, 1,851 ft along.
+    {
+      name: 'Mouse Creek Greenway Phase 3',
+      branches: 1,
+      gaps: [37],
+      sections: 2,
     },
   ])(
     'measures $name as $sections continuous sections',
-    async ({ name, gaps, sections }) => {
+    async ({ name, branches, gaps, sections }) => {
       const feature = collection.features.find(
         ({ properties }) => properties.Trail === name,
       );
@@ -242,16 +259,31 @@ describe('Chattanooga elevation regressions', () => {
       for (const index of breaks.keys()) {
         expect(points[index][0]).toBe(points[index - 1][0]);
       }
-      expect(points.at(-1)?.[0]).toBeCloseTo(profile.distance, 4);
+      // The chart ends where the charted line does; the headline distance
+      // also counts the branches left off it.
+      const branchFeet = (profile.branches ?? []).reduce(
+        (sum, branch) => sum + (branch.at(-1)?.[0] ?? 0),
+        0,
+      );
+      expect((points.at(-1)?.[0] ?? 0) + branchFeet).toBeCloseTo(
+        profile.distance,
+        4,
+      );
       expect(measured.elevationGain).toBe(0);
       expect(measured.elevationLoss).toBe(0);
 
       const chart = layoutElevationChart(points, 320, geometryGapDetails);
       expect(chart.ranges).toHaveLength(sections);
       expect(chart.breaks.every(({ left, right }) => right > left)).toBe(true);
+      expect(profile.branches?.length ?? 0).toBe(branches);
       expect(
-        buildProfileGpx(name, points, geometryGapDetails).match(/<trkseg>/g),
-      ).toHaveLength(sections);
+        buildProfileGpx(
+          name,
+          points,
+          geometryGapDetails,
+          profile.branches,
+        ).match(/<trkseg>/g),
+      ).toHaveLength(sections + branches);
 
       if (name === 'ADA Accessible Trail') {
         const [start, end] = chart.ranges.reduce((longest, range) =>

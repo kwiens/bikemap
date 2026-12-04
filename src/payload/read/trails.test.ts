@@ -50,7 +50,7 @@ describe('getCityTrailSummaries', () => {
     vi.resetModules();
     await import('./trails');
     expect(PUBLIC_TRAIL_CACHE_DATA_VERSION).toBe(
-      '20261112_233931_refresh_chattanooga_elevation',
+      '20261203_234102_refresh_chattanooga_elevation_branches',
     );
     expect(mocks.unstableCache.mock.calls.map(([, keys]) => keys)).toEqual([
       ['public-city-trail-summaries', PUBLIC_TRAIL_CACHE_DATA_VERSION],

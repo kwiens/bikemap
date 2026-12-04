@@ -1,4 +1,12 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  afterEach,
+  assert,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from 'vitest';
 import {
   clearTileCache,
   densify,
@@ -154,10 +162,10 @@ describe('sampleTerrainParts', () => {
     // Every sample belongs to the part it was taken from; nothing lands on the
     // ~80 km of ground between them.
     expect(
-      sampled?.[0].every((point) => point.lng <= -121.38 && point.lat < 44.5),
+      sampled?.[0]?.every((point) => point.lng <= -121.38 && point.lat < 44.5),
     ).toBe(true);
     expect(
-      sampled?.[1].every((point) => point.lng >= -120.51 && point.lat > 44.5),
+      sampled?.[1]?.every((point) => point.lng >= -120.51 && point.lat > 44.5),
     ).toBe(true);
   });
 
@@ -165,6 +173,19 @@ describe('sampleTerrainParts', () => {
     setFetchStub(vi.fn(async () => okTile(100)));
 
     expect(await sampleTerrainParts([[[-121.4, 44.0]]], TOKEN)).toBeNull();
+    // Entries stay aligned with the parts passed in.
+    const aligned = await sampleTerrainParts(
+      [
+        [[-121.4, 44.0]],
+        [
+          [-121.4, 44.0],
+          [-121.39, 44.0],
+        ],
+      ],
+      TOKEN,
+    );
+    expect(aligned?.[0]).toBeNull();
+    expect(aligned?.[1]?.length).toBeGreaterThan(1);
     expect(await sampleTerrainParts([], TOKEN)).toBeNull();
   });
 });
@@ -238,6 +259,7 @@ describe('terrain sampling budgets', () => {
     expect(result).toHaveLength(3);
     expect(result?.flat().length).toBeLessThanOrEqual(8);
     result?.forEach((part, index) => {
+      assert(part);
       expect([part[0].lng, part[0].lat]).toEqual(parts[index][0]);
       expect([part.at(-1)?.lng, part.at(-1)?.lat]).toEqual(parts[index][1]);
     });

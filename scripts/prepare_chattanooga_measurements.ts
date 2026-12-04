@@ -114,8 +114,10 @@ function requireEveryPartInProfile(
     );
   }
 
+  // A spur is off the chart but still in the profile's branches, so the GPX
+  // download and bounds keep it.
   const profileCoordinates = new Set(
-    profile.profile.map(
+    [...profile.profile, ...(profile.branches ?? []).flat()].map(
       ([, , longitude, latitude]) => `${longitude},${latitude}`,
     ),
   );

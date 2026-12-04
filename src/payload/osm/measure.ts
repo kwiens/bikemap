@@ -12,13 +12,14 @@
  * from here, sampled against the same DEM at the same zoom every time.
  */
 import { boundsOf, lengthMeters, type AssemblyGap } from './assemble';
-import { elevationSections } from './elevation-sections';
+import { elevationLayout } from './elevation-sections';
 import { sampleTerrainParts, type TerrainPoint } from './terrain';
 import { M_TO_FT, METERS_TO_MILES } from './units';
 import {
   computeElevation,
   haversineDistance,
   pointsToElevationProfile,
+  profileLine,
 } from '@/utils/ride-stats';
 import type { ElevationProfile } from '@/data/mountain-bike-trails';
 import type { ElevationTotals } from '@/utils/elevation';
@@ -65,18 +66,22 @@ export const EMPTY_MEASUREMENTS: Measurements = {
 
 /**
  * Measures each continuous section, including joins between source parts.
- * Distance and climbing exclude the transition between sections.
+ * Distance and climbing exclude the transition between sections. Branches off
+ * the charted route (see {@link elevationLayout}) count toward distance and
+ * climbing, and travel in the profile's `branches`, but are not charted.
  */
 export async function measureParts(
   parts: [number, number][][],
   name: string,
   options: MeasureOptions = {},
 ): Promise<Measurements> {
-  const sections = elevationSections(parts);
+  const { branches, sections } = elevationLayout(parts);
   if (sections.length === 0) {
     return { ...EMPTY_MEASUREMENTS };
   }
   const runs = sections.map(({ coordinates }) => coordinates);
+  // A branch touches the line it leaves, so only breaks between sections are
+  // gaps.
   const gaps = sections
     .slice(1)
     .map((section, index) => {
@@ -95,7 +100,7 @@ export async function measureParts(
     .sort((a, b) => b.distanceMeters - a.distanceMeters);
 
   const warnings: string[] = [];
-  const meters = lengthMeters(runs);
+  const meters = lengthMeters([...runs, ...branches]);
 
   let profile: ElevationProfile | null = null;
   let gain: number | null = null;
@@ -104,14 +109,21 @@ export async function measureParts(
   let max: number | null = null;
 
   if (options.withElevation !== false && options.mapboxToken) {
-    const sampled = await sampleTerrainParts(runs, options.mapboxToken);
+    const sampled = await sampleTerrainParts(
+      [...runs, ...branches],
+      options.mapboxToken,
+    );
     if (sampled) {
-      const totals = totalsAcrossParts(sampled);
+      const read = (entries: (TerrainPoint[] | null)[]) =>
+        entries.filter((points): points is TerrainPoint[] => points !== null);
+      const charted = read(sampled.slice(0, runs.length));
+      const offChart = read(sampled.slice(runs.length));
+      const totals = totalsAcrossParts([...charted, ...offChart]);
       gain = Math.round(totals.gain * M_TO_FT);
       loss = Math.round(totals.loss * M_TO_FT);
       min = Math.round(totals.min * M_TO_FT);
       max = Math.round(totals.max * M_TO_FT);
-      profile = profileAcrossParts(sampled, name, meters, totals);
+      profile = profileAcrossParts(charted, offChart, name, meters, totals);
     } else {
       warnings.push(
         'No elevation data could be read for this trail; distance is still accurate.',
@@ -172,6 +184,7 @@ function totalsAcrossParts(sampled: TerrainPoint[][]): ElevationTotals {
  */
 function profileAcrossParts(
   sampled: TerrainPoint[][],
+  branches: TerrainPoint[][],
   name: string,
   meters: number,
   totals: ElevationTotals,
@@ -189,11 +202,17 @@ function profileAcrossParts(
     ),
   );
 
-  return pointsToElevationProfile(segmented, name, {
+  const profile = pointsToElevationProfile(segmented, name, {
     distance: meters,
     elevationGain: totals.gain,
     elevationLoss: totals.loss,
     elevationMax: totals.max,
     elevationMin: totals.min,
   });
+  const branchLines = branches
+    .map((points) => profileLine(points))
+    .filter((line) => line.length > 0);
+  return profile && branchLines.length > 0
+    ? { ...profile, branches: branchLines }
+    : profile;
 }

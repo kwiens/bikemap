@@ -41,7 +41,12 @@ const measurements = measurementsJson as Record<
 >;
 
 describe('Chattanooga supplemental trail data migration', () => {
-  it('keeps its immutable backfill in sync with the prepared import data', () => {
+  // The migration is immutable, but measurements are not: they are re-derived
+  // whenever the measuring code changes, and an existing database catches up
+  // through `pnpm backfill:elevation -- --force`. So it must agree with the
+  // prepared import on what it imported — the line, bounds and identity — not
+  // on the numbers measured from it.
+  it('keeps its immutable backfill in sync with the prepared import geometry', () => {
     const migrationByName = new Map(
       migrationTrails.map((trail) => [trail.trailName, trail]),
     );
@@ -68,17 +73,12 @@ describe('Chattanooga supplemental trail data migration', () => {
       ) as unknown;
 
       expect(migrationTrail).toBeDefined();
+      expect(profile).toBeTruthy();
       expect(measurement).toBeDefined();
       expect(previousTrail).toBeDefined();
       expect(migrationTrail).toEqual(
         expect.objectContaining({
           bounds: measurement.defaultBounds,
-          distance: measurement.distance,
-          elevationGain: measurement.elevationGain,
-          elevationLoss: measurement.elevationLoss,
-          elevationMax: measurement.elevationMax,
-          elevationMin: measurement.elevationMin,
-          elevationProfile: profile,
           geom: feature.geometry,
           previousBounds: previousTrail?.defaultBounds,
           previousDistance: previousTrail?.distance,

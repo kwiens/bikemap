@@ -15,6 +15,7 @@ import * as refreshChattanoogaElevation from './20261112_233931_refresh_chattano
 
 import * as addRouteFeatured from './20261112_235419_add_route_featured';
 import * as migration_20261203_223858_directional_routes from './20261203_223858_directional_routes';
+import * as refreshChattanoogaElevationBranches from './20261203_234102_refresh_chattanooga_elevation_branches';
 
 export const migrations = [
   {
@@ -96,5 +97,10 @@ export const migrations = [
     up: migration_20261203_223858_directional_routes.up,
     down: migration_20261203_223858_directional_routes.down,
     name: '20261203_223858_directional_routes',
+  },
+  {
+    up: refreshChattanoogaElevationBranches.up,
+    down: refreshChattanoogaElevationBranches.down,
+    name: '20261203_234102_refresh_chattanooga_elevation_branches',
   },
 ];
