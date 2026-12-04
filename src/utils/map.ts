@@ -4,6 +4,8 @@ import type { BikeRoute, MountainBikeTrail } from '@/data/geo_data';
 import { mountainBikeConfig } from '@/data/geo_data';
 import { fillUrlTemplate, type MapProviderConfig } from '@/config/map-provider';
 import { mapConfig } from '@/config/map.config';
+import { noteContentResponse } from '@/utils/offline-copies';
+import { fetchRouteCollection } from '@/utils/route-source';
 import { regionOf } from '@/data/trail-region';
 import {
   getMountainBikeTrails,
@@ -818,6 +820,7 @@ async function fetchFeatureCollection(
 ): Promise<GeoJSON.FeatureCollection | null> {
   try {
     const response = await fetch(url);
+    noteContentResponse(url, response);
     if (!response.ok) {
       if (shouldLogFailure) {
         console.error(`Trail GeoJSON at ${url} returned ${response.status}.`);
@@ -1093,7 +1096,7 @@ export function ensureInlineRoutes(
   beforeId: string | undefined,
 ): void {
   try {
-    const routeIds = new Set(routes.map((route) => route.id));
+    const routeIds = routeIdSet(routes);
     for (const route of routes) {
       for (const layerId of [`${route.id}-casing`, route.id]) {
         const existing = map.getLayer(layerId);
@@ -1106,13 +1109,7 @@ export function ensureInlineRoutes(
     if (!collection) {
       return;
     }
-    const data: GeoJSON.FeatureCollection = {
-      ...collection,
-      features: collection.features.filter((feature) => {
-        const id = feature.properties?.id;
-        return typeof id === 'string' && routeIds.has(id);
-      }),
-    };
+    const data = inlineRouteData(collection, routeIds);
     if (data.features.length === 0) {
       return;
     }
@@ -1160,6 +1157,55 @@ export function ensureInlineRoutes(
   } catch (error) {
     console.error('Failed to attach inline routes:', error);
   }
+}
+
+function routeIdSet(routes: readonly BikeRoute[]): Set<string> {
+  return new Set(routes.map((route) => route.id));
+}
+
+/** The features of `collection` that are among the runtime routes. */
+function inlineRouteData(
+  collection: GeoJSON.FeatureCollection,
+  routeIds: ReadonlySet<string>,
+): GeoJSON.FeatureCollection {
+  return {
+    ...collection,
+    features: collection.features.filter((feature) => {
+      const id = feature.properties?.id;
+      return typeof id === 'string' && routeIds.has(id);
+    }),
+  };
+}
+
+/**
+ * Fetches the curated trails and runtime routes the map already shows again
+ * and swaps the new data in, keeping layers, selection and camera. Only a
+ * source the map has is refreshed. A route answer with none of the routes
+ * leaves the current lines in place, as a failed one does.
+ */
+export async function refreshMapContent(
+  map: mapboxgl.Map,
+  routesUrl: string | null | undefined,
+  inlineRoutes: readonly BikeRoute[],
+): Promise<void> {
+  const trailLoads = TRAIL_LAYERS.flatMap((cfg) => {
+    const { geojsonFallbackUrl, geojsonUrl, sourceId } = cfg;
+    if (!sourceId || !geojsonUrl || !geojsonFallbackUrl) return [];
+    if (!map.getSource(sourceId)) return [];
+    return [loadCuratedGeojson(map, sourceId, geojsonUrl, geojsonFallbackUrl)];
+  });
+  const routeLoad = (async () => {
+    if (!routesUrl || !map.getSource(BIKE_ROUTE_SOURCE_ID)) return;
+    const collection = await fetchRouteCollection(routesUrl);
+    if (!collection) return;
+    const data = inlineRouteData(collection, routeIdSet(inlineRoutes));
+    if (data.features.length === 0) return;
+    const source = map.getSource(BIKE_ROUTE_SOURCE_ID) as
+      | mapboxgl.GeoJSONSource
+      | undefined;
+    source?.setData?.(data);
+  })();
+  await Promise.all([...trailLoads, routeLoad]);
 }
 
 // --- Selected OSM trail highlight --------------------------------------------

@@ -9,6 +9,7 @@
 import type { HostCommand, PageEvent } from '@bikemap/platform/native/protocol';
 import type { RecordingSnapshot } from '@bikemap/platform/types';
 import type { RideJournal } from './journal';
+import type { LockScreen } from './lock-screen';
 
 export interface BackgroundLocationAdapter {
   /**
@@ -38,6 +39,11 @@ export interface RecordingControllerOptions {
   log?: (message: string, detail?: unknown) => void;
   /** Fixes per `recording/fixes` message. */
   maxBatchSize?: number;
+  /** Time and distance on the lock screen while recording in the
+   *  background. Told about every change the page makes; the location task
+   *  refreshes it as fixes arrive. */
+  lockScreen?: LockScreen;
+  now?: () => number;
 }
 
 export interface RecordingController {
@@ -80,6 +86,24 @@ export function createRecordingController(
   const { journal, location, send } = options;
   const log = options.log ?? (() => {});
   const maxBatchSize = options.maxBatchSize ?? MAX_FIX_BATCH;
+  const lockScreen = options.lockScreen;
+  const now = options.now ?? Date.now;
+
+  function refreshLockScreen(): void {
+    try {
+      lockScreen?.refresh(now());
+    } catch (error) {
+      log('Could not update the lock screen', error);
+    }
+  }
+
+  function clearLockScreen(): void {
+    try {
+      lockScreen?.clear();
+    } catch (error) {
+      log('Could not clear the lock screen', error);
+    }
+  }
 
   // Start and stop are serialised: a stop that arrives while a start waits
   // on a permission prompt runs after it, and the start checks `desired`
@@ -268,6 +292,8 @@ export function createRecordingController(
         await stopTask();
         return answerCancelled();
       }
+      // Now, in the foreground: iOS starts a Live Activity only from there.
+      refreshLockScreen();
       answerTo(generation, {
         type: 'recording/state',
         requestId,
@@ -285,6 +311,7 @@ export function createRecordingController(
     if (attached?.recordingId === recordingId) attached = null;
     // Stop storing at once; the OS call can follow.
     journal.close(recordingId);
+    if (journal.snapshot() === null) clearLockScreen();
     enqueue(async () => {
       // A newer recording's start is queued after this, and starts the
       // task again; an open one cannot exist here (start closes it first).
@@ -324,10 +351,14 @@ export function createRecordingController(
           start(command.requestId, command.recordingId, command.startedAt);
           return;
         case 'recording/pause':
-          journal.pause(command.recordingId, command.at);
+          if (journal.pause(command.recordingId, command.at)) {
+            refreshLockScreen();
+          }
           return;
         case 'recording/resume':
-          journal.resume(command.recordingId, command.at);
+          if (journal.resume(command.recordingId, command.at)) {
+            refreshLockScreen();
+          }
           return;
         case 'recording/stop':
           stop(command.recordingId);
@@ -378,14 +409,17 @@ export function createRecordingController(
           log('Could not read background location state', error);
         }
         if (!open) {
+          // Also takes down a Live Activity a killed app left behind.
+          clearLockScreen();
           if (isStarted) await stopTask();
           return;
         }
-        if (open.status === 'interrupted') return;
+        if (open.status === 'interrupted') return clearLockScreen();
         // The process, or the Android foreground service with it, outlived
         // the screen that started the ride: it is still recording.
-        if (isStarted) return;
+        if (isStarted) return refreshLockScreen();
         journal.interrupt();
+        clearLockScreen();
       });
       // `queue` never rejects: enqueue logs and swallows failures.
       recovered = queue;

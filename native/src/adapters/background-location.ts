@@ -14,7 +14,7 @@ import { PermissionsAndroid, Platform } from 'react-native';
 import type { BackgroundLocationAdapter } from '../recording/controller';
 import { site } from '../site';
 import { requestForegroundLocationPermission } from './location-permission';
-import { RECORDING_TASK } from './recording-task';
+import { RECORDING_TASK } from './recording-task-name';
 
 async function requestPermission(): Promise<boolean> {
   // "While using" only, shared with the page's own GPS requests. A ride is

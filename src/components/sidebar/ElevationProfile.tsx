@@ -38,6 +38,7 @@ import {
 } from '@fortawesome/free-solid-svg-icons';
 import { cn } from '@/lib/utils';
 import { activeCityId } from '@/config/map.config';
+import { elevationProfileUrls } from '@/utils/offline-copies';
 import { TOGGLE_BTN_CLASS, TOGGLE_ICON_CLASS } from '@/components/styles';
 const CHART_HEIGHT = 100;
 const CHART_PADDING_TOP = 4;
@@ -85,12 +86,9 @@ export async function loadProfile(
   city: CityId,
   signal: AbortSignal,
 ): Promise<ElevationProfileData> {
-  const encodedSlug = encodeURIComponent(slug);
+  const urls = elevationProfileUrls(slug, city);
   try {
-    return await fetchProfile(
-      `/api/map/elevation/${encodedSlug}?city=${encodeURIComponent(city)}`,
-      signal,
-    );
+    return await fetchProfile(urls.database, signal);
   } catch (error) {
     if (
       signal.aborted ||
@@ -98,7 +96,7 @@ export async function loadProfile(
     ) {
       throw error;
     }
-    return fetchProfile(`/data/elevation/${city}/${encodedSlug}.json`, signal);
+    return fetchProfile(urls.file, signal);
   }
 }
 

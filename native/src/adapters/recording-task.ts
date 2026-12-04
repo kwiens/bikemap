@@ -4,17 +4,18 @@
 // component mounting. (Without "Always" the OS does not relaunch a killed
 // app for locations; the bridge host marks such a ride interrupted.)
 //
-// It does one thing: store the fixes. It never talks to the WebView; the
-// bridge host hears about them through the journal and streams them to the
-// page when there is one to stream to.
+// It stores the fixes, then refreshes the lock screen's time and distance
+// from the journal (throttled there). It never talks to the WebView; the
+// bridge host hears about the fixes through the journal and streams them to
+// the page when there is one to stream to.
 
 import * as Location from 'expo-location';
 import * as TaskManager from 'expo-task-manager';
 import { shouldKeepRecording } from '../recording/journal';
 import { rideJournal } from './journal-files';
 import { toFix } from './location-fix';
-
-export const RECORDING_TASK = 'bikemap-ride-recording';
+import { lockScreen } from './lock-screen';
+import { RECORDING_TASK } from './recording-task-name';
 
 interface LocationTaskData {
   locations: Location.LocationObject[];
@@ -33,6 +34,16 @@ TaskManager.defineTask<LocationTaskData>(
       rideJournal.append((data?.locations ?? []).map(toFix));
     } catch (storageError) {
       console.warn('[recording] Could not store fixes', storageError);
+    }
+    try {
+      // Also runs for deliveries inside a manual pause, which store nothing
+      // but keep "Paused" and its frozen time current.
+      lockScreen.refresh(Date.now());
+    } catch (lockScreenError) {
+      console.warn(
+        '[recording] Could not update the lock screen',
+        lockScreenError,
+      );
     }
     if (!shouldKeepRecording(rideJournal)) {
       await Location.stopLocationUpdatesAsync(RECORDING_TASK).catch(() => {});

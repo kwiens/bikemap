@@ -9,6 +9,7 @@ import type {
 } from '../data/ride';
 import { FEET_PER_METER } from '../utils/format';
 
+import { haversineMeters, MAX_ACCURACY_METERS } from '../platform/ride-totals';
 import {
   createAltitudeSpikeFilter,
   createElevationAccumulator,
@@ -19,10 +20,9 @@ import {
 // Missing speed/accuracy fields are handled gracefully.
 type AnyRidePoint = RidePoint | StoredRidePoint;
 
-const EARTH_RADIUS_M = 6371000;
-
-// Accuracy threshold: ignore points with GPS accuracy worse than this
-export const MAX_ACCURACY_M = 30;
+// Accuracy threshold: ignore points with GPS accuracy worse than this.
+// Shared with the Expo app's lock screen (src/platform/ride-totals.ts).
+export const MAX_ACCURACY_M = MAX_ACCURACY_METERS;
 // Speed threshold: below this is considered "stopped" (m/s, ~1.1 mph)
 const STOP_SPEED = 0.5;
 // Duration threshold: must be stopped for this long to count (ms)
@@ -39,16 +39,7 @@ export function haversineDistance(
   lat2: number,
   lng2: number,
 ): number {
-  const dLat = ((lat2 - lat1) * Math.PI) / 180;
-  const dLng = ((lng2 - lng1) * Math.PI) / 180;
-  const a = Math.min(
-    1,
-    Math.sin(dLat / 2) ** 2 +
-      Math.cos((lat1 * Math.PI) / 180) *
-        Math.cos((lat2 * Math.PI) / 180) *
-        Math.sin(dLng / 2) ** 2,
-  );
-  return EARTH_RADIUS_M * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+  return haversineMeters({ lat: lat1, lng: lng1 }, { lat: lat2, lng: lng2 });
 }
 
 export function computeDistance(points: AnyRidePoint[]): number {
