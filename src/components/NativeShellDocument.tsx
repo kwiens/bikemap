@@ -22,6 +22,8 @@ export function NativeShellDocument(): null {
 
 const AWAITS_MAP_ATTRIBUTE = 'data-awaits-map';
 
-/** Spread onto the element of a page whose first screen is a map: Map.tsx
- *  announces that page once the map has drawn, not this component. */
+/** Spread onto the element of every page that mounts Map.tsx (the home
+ *  page, the embed): Map.tsx announces that page once the map has drawn,
+ *  not this component. Without it the splash lifts over the grey
+ *  placeholder. */
 export const AWAITS_MAP_PROPS = { [AWAITS_MAP_ATTRIBUTE]: '' };

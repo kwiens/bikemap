@@ -493,7 +493,7 @@ describe('useRideRecording', () => {
       const play = vi.fn();
       const services = {
         ...createWebPlatform(),
-        haptics: { isSupported: () => true, play },
+        haptics: { play },
       };
       const wrapper = ({ children }: { children: ReactNode }) =>
         PlatformProvider({ services, children });

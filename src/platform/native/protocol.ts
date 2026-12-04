@@ -49,8 +49,14 @@ export interface NativeCapabilities {
   haptics?: boolean;
 }
 
-/** Why the page wants a haptic, not how it should feel: the host picks the
- *  pattern (docs/guides/native-shell.md, Haptics). */
+/**
+ * Why the page wants a haptic, not how it should feel: the host picks the
+ * pattern (docs/guides/native-shell.md, Haptics). The host validates
+ * `haptics/play` against this list; the page never decodes one, so its only
+ * consumer is `native/`, which Knip does not analyse.
+ *
+ * @public
+ */
 export const HAPTIC_EFFECTS: readonly HapticEffect[] = [
   'selection',
   'success',

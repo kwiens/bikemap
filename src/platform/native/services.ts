@@ -155,7 +155,6 @@ function createNativeKeepAwake(transport: BridgeTransport): KeepAwakeService {
 
 function createNativeHaptics(transport: BridgeTransport): HapticsService {
   return {
-    isSupported: () => true,
     play(effect) {
       try {
         transport.send({ type: 'haptics/play', effect });

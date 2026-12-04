@@ -14,7 +14,7 @@ function renderStore() {
   const play = vi.fn();
   const services: PlatformServices = {
     ...createWebPlatform(),
-    haptics: { isSupported: () => true, play },
+    haptics: { play },
   };
   let store!: ReturnType<typeof useMapSelectionStore>;
   function Capture() {

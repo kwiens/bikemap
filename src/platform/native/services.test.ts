@@ -242,7 +242,6 @@ describe('createNativePlatform', () => {
       { ...ALL, capabilities: { ...ALL.capabilities, haptics: true } },
       bridge.transport,
     );
-    expect(withHaptics.haptics.isSupported()).toBe(true);
     withHaptics.haptics.play('selection');
     expect(bridge.sent).toEqual([
       { type: 'haptics/play', effect: 'selection' },
@@ -250,7 +249,6 @@ describe('createNativePlatform', () => {
 
     const older = fakeTransport();
     const withoutHaptics = createNativePlatform(ALL, older.transport);
-    expect(withoutHaptics.haptics.isSupported()).toBe(false);
     withoutHaptics.haptics.play('success');
     expect(older.sent).toEqual([]);
   });

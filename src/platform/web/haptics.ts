@@ -7,7 +7,6 @@ import type { HapticsService } from '../types';
  */
 export function createWebHaptics(): HapticsService {
   return {
-    isSupported: () => false,
     play: () => {},
   };
 }

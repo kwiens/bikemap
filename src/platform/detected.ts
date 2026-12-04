@@ -102,7 +102,6 @@ export function createDetectedPlatform(): PlatformServices {
     // Not a device action either: a haptic prompts for nothing, so it must
     // not commit the session to a backend before the host has announced.
     haptics: {
-      isSupported: () => available().haptics.isSupported(),
       play: (effect) => available().haptics.play(effect),
     },
     // Asking the host what it has open is not a device action: it prompts
