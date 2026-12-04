@@ -61,6 +61,16 @@ describe('shouldRefresh', () => {
     expect(shouldRefresh(old, next, NOW)).toBe(true);
   });
 
+  it('redraws a running clock whose start moved, as after a whole pause in one batch', () => {
+    const shown = { ride: ride(), shownAt: NOW - 1000 };
+    // A deferred batch held a 60 s stop and the ride on: still moving, same
+    // distance, but the clock now starts a minute later.
+    const later = ride({ clockStartedAt: NOW - 60_000 + 60_000 });
+    expect(shouldRefresh(shown, later, NOW)).toBe(true);
+    const jitter = ride({ clockStartedAt: NOW - 60_000 + 999 });
+    expect(shouldRefresh(shown, jitter, NOW)).toBe(false);
+  });
+
   it('leaves a moving clock alone, but for the heartbeat', () => {
     const next = ride({ elapsedText: '9:00' });
     const recent = { ride: ride(), shownAt: NOW - 10 * LOCK_SCREEN_REFRESH_MS };
@@ -141,7 +151,11 @@ describe('createLockScreen', () => {
           calls.push('clear');
         },
       },
-      () => progress,
+      // A moving clock runs: its riding time follows `now`.
+      (now) =>
+        progress?.status === 'moving'
+          ? { ...progress, elapsedMs: now - NOW }
+          : progress,
     );
     return {
       lockScreen,

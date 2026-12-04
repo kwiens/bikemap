@@ -29,6 +29,9 @@ export const LOCK_SCREEN_STALE_MS = 3 * LOCK_SCREEN_HEARTBEAT_MS;
  *  trying again with the same status, rather than on every fix. */
 export const LOCK_SCREEN_RETRY_MS = 5000;
 
+/** A running clock whose start moved by at least this much is redrawn. */
+const CLOCK_SHIFT_MS = 1000;
+
 export interface LockScreenRide {
   status: RideProgressStatus;
   /** While moving, the clock reads `now - clockStartedAt`; it moves on
@@ -123,9 +126,10 @@ export function createLockScreen(
 
 /**
  * Whether `next` should replace what the lock screen shows. Yes for the
- * first, for a change of status, for a different distance once the
- * refresh interval has passed, and for the heartbeat. A moving clock needs
- * nothing.
+ * first, for a change of status, for a running clock whose start moved (a
+ * pause that began and ended between two refreshes, as in one deferred
+ * batch of fixes), for a different distance once the refresh interval has
+ * passed, and for the heartbeat. A clock that simply runs on needs nothing.
  */
 export function shouldRefresh(
   shown: ShownRide | null,
@@ -134,6 +138,12 @@ export function shouldRefresh(
 ): boolean {
   if (!shown) return true;
   if (shown.ride.status !== next.status) return true;
+  if (
+    next.status === 'moving' &&
+    Math.abs(next.clockStartedAt - shown.ride.clockStartedAt) >= CLOCK_SHIFT_MS
+  ) {
+    return true;
+  }
   const age = now - shown.shownAt;
   if (age >= LOCK_SCREEN_HEARTBEAT_MS) return true;
   if (shown.ride.distanceText === next.distanceText) return false;

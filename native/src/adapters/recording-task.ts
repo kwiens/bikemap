@@ -17,8 +17,6 @@ import { toFix } from './location-fix';
 import { lockScreen } from './lock-screen';
 import { RECORDING_TASK } from './recording-task-name';
 
-export { RECORDING_TASK };
-
 interface LocationTaskData {
   locations: Location.LocationObject[];
 }
