@@ -68,6 +68,22 @@ function variantFromEnv(): Variant {
   return variant as Variant;
 }
 
+/**
+ * The domains the WebView may run a service worker for, as `WKAppBoundDomains`
+ * (docs/guides/offline.md). WKWebView turns service workers off unless the
+ * view limits navigation to app-bound domains, and registers one only for a
+ * listed domain. WebKit reduces each entry to its registrable domain, so the
+ * site's host also covers its `www.`/apex twin.
+ *
+ * Only for an https site: a service worker needs a secure origin anyway,
+ * and the LAN dev server is a plain-http IP address that, unlisted, the
+ * limit would refuse to load.
+ */
+function appBoundDomainsFor(siteUrl: string): string[] {
+  const url = new URL(siteUrl);
+  return url.protocol === 'https:' ? [url.hostname] : [];
+}
+
 function siteUrlFromEnv(city: City): string {
   const raw = process.env.BIKEMAP_SITE_URL;
   if (!raw) return city.url;
@@ -87,6 +103,7 @@ function appConfig(config: ConfigContext['config']): ExpoConfig {
   const city = cityFromEnv();
   const variant = variantFromEnv();
   const siteUrl = siteUrlFromEnv(city);
+  const appBoundDomains = appBoundDomainsFor(siteUrl);
   // The development build installs beside the store app instead of over it,
   // so it needs an identity of its own.
   const isDevelopment = variant === 'development';
@@ -135,6 +152,11 @@ function appConfig(config: ConfigContext['config']): ExpoConfig {
       }),
       infoPlist: {
         NSLocationWhenInUseUsageDescription: locationPurpose,
+        // The offline service worker (see `appBoundDomainsFor`). MapShell
+        // limits navigation to these whenever the list is not empty.
+        ...(appBoundDomains.length > 0 && {
+          WKAppBoundDomains: appBoundDomains,
+        }),
         // The web dev server on the LAN is plain http.
         ...(isDevelopment && {
           NSAppTransportSecurity: { NSAllowsLocalNetworking: true },
@@ -225,6 +247,7 @@ function appConfig(config: ConfigContext['config']): ExpoConfig {
         id: city.id,
         name: city.name,
         url: siteUrl,
+        appBoundDomains,
         scheme,
         themeColor: city.themeColor,
       },

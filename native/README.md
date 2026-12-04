@@ -265,9 +265,17 @@ Decisions worth knowing before changing `MapShell`:
   recorded in the background, the host's journal.
 - **External links leave the app.** Only the site's origin loads in the
   WebView; everything else goes to the system browser.
-- **No `WKAppBoundDomains`.** The page does not register its service worker
-  inside the app, so the restriction would buy nothing and would break
-  script injection on any page off the list.
+- **The site's host is a `WKAppBoundDomains` entry, and the WebView limits
+  navigation to it.** That is the only way WKWebView runs the site's
+  offline service worker. Off-site links already leave for the OS, and
+  injection is refused only in frames that are not app-bound, so the bridge
+  is unaffected. A dev build pointed at the plain-http LAN server lists
+  nothing and sets no limit. See `../docs/guides/offline.md`.
+- **The app opens offline after one online launch.** The site's service
+  worker answers from saved copies: the page, our trails and routes, and
+  elevation profiles already viewed. The Mapbox basemap is not cached, so it
+  is blank. `MapShell`'s offline screen is only for a launch with nothing
+  saved.
 
 ## Saved rides
 
@@ -278,8 +286,10 @@ new origin from iOS backups for its first day. Android's restore of WebView
 files is undocumented, and its cloud backup is skipped entirely above
 25 MB. Both platforms treat WebView storage as evictable when the disk runs
 low: Android's WebView refuses `navigator.storage.persist()`, and iOS grants
-it only to `WKAppBoundDomains`, which this app does not use (see
-"Decisions" above). So the app keeps its own copy:
+it only to `WKAppBoundDomains`. The app now lists its site there for the
+offline service worker (see "Decisions" above), but the page does not ask
+for persistence, and a grant would not survive an uninstall or a restore
+anyway. So the app keeps its own copy:
 
 - **Where.** `src/adapters/ride-files.ts` writes one JSON file per ride plus
   `index.json` to `Documents/rides` (iOS) or `files/rides` (Android), through
@@ -346,6 +356,48 @@ Check these first, in a preview build with the page open in `chrome://inspect`
 - **Background recording.** Nothing about it has run on a device. Work
   through "Checking background recording" below before a store build ships
   with it.
+- **Offline.** Nothing about it has run on a device either; see "Checking
+  offline" below.
+
+### Checking offline
+
+Use a preview or production build (a development build pointed at the LAN
+dev server has no service worker), with the page in Safari's Web Inspector
+or `chrome://inspect`. On iOS, first confirm the worker exists: in the
+console, `navigator.serviceWorker.controller` is not `null` after the first
+launch. If `navigator.serviceWorker` is `undefined`, `WKAppBoundDomains` or
+`limitsNavigationsToAppBoundDomains` did not make it into the build
+(`npx expo config --type introspect` shows the Info.plist).
+
+1. **First launch, no signal.** Fresh install, airplane mode on, open the
+   app: "You're offline" with Try again, not "Can't reach". Turn airplane
+   mode off and tap Try again: the map loads.
+2. **One online launch is enough.** Fresh install, online: open the app, let
+   the map and trails draw, open one trail's elevation chart. Swipe the app
+   away. Airplane mode on (Wi-Fi off too).
+3. **Opens offline.** Open the app: no error screen. The map shows the
+   grey offline background (or leftover basemap tiles), the curated trails
+   and routes, and the banner "You're offline. Trails and routes saved N
+   minutes ago." The sidebar lists the trails with their stats.
+4. **Charts.** Select the trail whose chart you opened in step 2: the chart
+   draws. Select one you never opened: no chart, and nothing breaks.
+5. **Deep link.** With airplane mode still on, open a `bikechatt://` link to
+   a trail (`xcrun simctl openurl` / `adb shell am start -d`, or a note with
+   the link): the app opens on that trail.
+6. **Recording offline.** Tap locate: the dot moves (GPS needs no network).
+   Record a short ride, Finish: it saves and appears in ride history, with
+   its elevation from GPS altitude. Older rides are still listed.
+7. **Coming back.** Turn airplane mode off: the banner goes. Swipe the app
+   away and reopen: the basemap is back and the banner does not show.
+8. **A deploy reaches the next launch.** Deploy a visible change to the
+   site (or point a preview build at a Vercel preview and push to it).
+   Reopen the app online once: the change shows on that launch, not the
+   one after.
+9. **A content edit arrives.** Rename a trail in the admin, reopen the app
+   online: the new name shows. Then offline: still the new name.
+10. **Lost signal mid-session.** With the map open online, turn airplane mode
+    on: the banner shows with an age of "just now", and selecting trails
+    keeps working.
 
 ### Checking background recording
 
@@ -470,7 +522,10 @@ style, and no Mapbox-only style features (Standard, imports, slots).
   both platforms refuse a verification file behind a redirect. Until then
   links open the browser, and the app answers its own scheme
   (`bikechatt://…`).
-- **Offline maps.** See "Native map" above.
+- **An offline basemap.** The app opens and draws our own trails and
+  routes offline (`../docs/guides/offline.md`), but Mapbox's terms keep its
+  tiles out of our cache. An offline basemap comes with MapLibre and our own
+  tiles: see "Native map" above.
 - **Ride Bend artwork.** Both cities use the Bike Chatt mark, in the app and
   on the website: there is no Ride Bend logo in the repository yet.
   `../scripts/generate-native-icons.mjs` renders `assets/` from the logo

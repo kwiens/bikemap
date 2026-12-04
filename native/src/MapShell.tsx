@@ -251,12 +251,12 @@ export function MapShell() {
   }, []);
 
   const handleError = useCallback((event: WebViewErrorEvent) => {
-    const { code } = event.nativeEvent;
+    const { code, domain } = event.nativeEvent;
     if (isCancelledLoad(Platform.OS, code)) return;
     // Android replaces the page with its error page, which never announces
     // itself; on iOS a failed navigation leaves the previous page running.
     if (Platform.OS === 'android') hostRef.current?.pageReloaded();
-    setFailure(isOfflineError(Platform.OS, code) ? 'offline' : 'error');
+    setFailure(isOfflineError(Platform.OS, code, domain) ? 'offline' : 'error');
     hideSplash();
   }, []);
 
@@ -315,6 +315,12 @@ export function MapShell() {
           // Lets the server and the page tell app traffic from browser traffic,
           // and which app version it is talking to.
           applicationNameForUserAgent={`BikemapApp/${appVersion} (${Platform.OS}; ${site.id})`}
+          // WKWebView runs the site's offline service worker only in a view
+          // limited to the build's WKAppBoundDomains (app.config.ts). Off-site
+          // links already leave for the OS above, and script injection is
+          // refused only in frames that are not app-bound, so neither the
+          // bridge nor link handling changes. Android ignores it.
+          limitsNavigationsToAppBoundDomains={site.appBoundDomains.length > 0}
           // Location comes over the bridge, never from the WebView's own
           // prompt (which WKWebView would show again on every launch).
           geolocationEnabled={false}
@@ -354,7 +360,7 @@ export function MapShell() {
             </Text>
             <Text style={styles.errorBody}>
               {failure === 'offline'
-                ? 'The map needs a connection to load. Check your signal and try again.'
+                ? 'The map needs a connection the first time it opens. After that it opens without one. Check your signal and try again.'
                 : 'Something went wrong loading the map. Try again in a moment.'}
             </Text>
             <Pressable

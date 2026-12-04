@@ -12,6 +12,12 @@ export interface SiteConfig {
   name: string;
   /** The public site the WebView loads. No trailing slash. */
   url: string;
+  /**
+   * The iOS build's `WKAppBoundDomains`: the site's host when it is https,
+   * otherwise empty. Non-empty means the WebView limits navigation to them,
+   * which is what lets WKWebView run the site's offline service worker.
+   */
+  appBoundDomains: string[];
   /** The app's own URL scheme (`bikechatt://…`), without the colon. */
   scheme: string;
   /** Behind the status bar and home indicator, matching the site's theme. */
@@ -24,6 +30,9 @@ const FALLBACK: SiteConfig = {
   id: 'chattanooga',
   name: CITIES.chattanooga.name,
   url: CITIES.chattanooga.url,
+  // Without the build's Info.plist entry, limiting navigation would refuse
+  // the site itself.
+  appBoundDomains: [],
   scheme: CITIES.chattanooga.slug,
   themeColor: CITIES.chattanooga.themeColor,
 };

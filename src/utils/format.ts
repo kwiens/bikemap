@@ -63,3 +63,20 @@ export function downloadFile(
   a.click();
   URL.revokeObjectURL(url);
 }
+
+const MINUTE_MS = 60_000;
+const HOUR_MS = 60 * MINUTE_MS;
+const DAY_MS = 24 * HOUR_MS;
+
+/** How long ago something was saved, in words: "just now", "5 minutes
+ *  ago", "3 hours ago", "2 days ago". */
+export function formatSavedAge(ageMs: number): string {
+  if (ageMs < MINUTE_MS) return 'just now';
+  const [count, unit] =
+    ageMs < HOUR_MS
+      ? [Math.floor(ageMs / MINUTE_MS), 'minute']
+      : ageMs < 2 * DAY_MS
+        ? [Math.floor(ageMs / HOUR_MS), 'hour']
+        : [Math.floor(ageMs / DAY_MS), 'day'];
+  return `${count} ${unit}${count === 1 ? '' : 's'} ago`;
+}

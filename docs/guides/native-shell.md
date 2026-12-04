@@ -458,6 +458,9 @@ transport and each service against a fake transport.
 - It does not send a hello/handshake. Validated injected metadata is the
   announcement; service selection happens on the first device action. The
   `recording/sync` on load is a query that prompts for nothing.
+- It does not ask the host for anything offline. The site's own service
+  worker answers from saved copies (`docs/guides/offline.md`); on iOS that
+  needs the host's `WKAppBoundDomains` and `limitsNavigationsToAppBoundDomains`.
 - In a browser, or with a host that lacks `rides`, rides are stored in the
   WebView's IndexedDB; with `rides` the host stores them and IndexedDB keeps a
   mirror. Settings use cookies. While a ride is recorded in the background,

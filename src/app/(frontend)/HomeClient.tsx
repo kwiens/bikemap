@@ -2,6 +2,7 @@
 
 import type { ReactElement } from 'react';
 import dynamic from 'next/dynamic';
+import { OfflineBanner } from '@/components/OfflineBanner';
 import { PwaInstallPrompt } from '@/components/PwaInstallPrompt';
 import { WelcomeModal } from '@/components/WelcomeModal';
 import { type CityContent, publishCityContent } from '@/data/city-content';
@@ -34,6 +35,7 @@ export default function HomeClient({
       <MapSelectionProvider>
         <HomeMap attractions={attractions} />
       </MapSelectionProvider>
+      <OfflineBanner contentReadAtMs={content.readAtMs} />
       <PwaInstallPrompt />
       <WelcomeModal />
     </main>

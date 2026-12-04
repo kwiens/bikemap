@@ -456,6 +456,18 @@ The map can be framed on third-party sites via `<iframe src="https://bikechatt.c
 - **Partner snippet requirements:** `allow="geolocation; fullscreen; gyroscope; accelerometer; magnetometer"` for locate-me/compass, and an explicit height (the snippet uses `aspect-ratio`). `public/register-sw.js` skips registration inside frames.
 - CORS is not involved: the iframe runs on our origin, so tile/GBFS/data fetches are unchanged. Parent↔iframe control, if ever needed, is a `postMessage` adapter over `MAP_EVENTS` with an origin check.
 
+### Offline (service worker)
+
+`public/sw.js` lets the site and the Expo app open with no signal after one
+online launch: pages and our trail, route and elevation data are network
+first with a saved fallback, hashed build files cache first. It never
+touches another origin (Mapbox's terms forbid caching its tiles), so
+offline the map draws on `offlineMapStyle()`. `OfflineBanner` shows the age
+of what the rider sees (`CityContent.readAtMs`). Rules, freshness policy and
+the iOS App-Bound Domains requirement: [`docs/guides/offline.md`](docs/guides/offline.md).
+The worker is plain JavaScript tested by `tests/service-worker.test.ts`. To
+retire it, ship a worker that unregisters itself, never a 404.
+
 ### The map-ready handshake
 
 `src/utils/map-ready.ts` owns the `window.__mapReady` flag. Anything that must act "once the map exists" calls `onMapReady(cb)`, which runs the callback immediately if the map is already up and otherwise waits for `MAP_READY` — returning an unsubscribe suitable for a `useEffect`. `Map.tsx` calls `setMapReady()` on init and **`clearMapReady()` on teardown**: the flag describes the current map instance, and a stale `true` makes listeners on a remounted tree (Strict Mode's double-mount, Fast Refresh) dispatch into a torn-down map having skipped the listener that would have recovered them. Don't read or write `window.__mapReady` directly.

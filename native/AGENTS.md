@@ -102,6 +102,12 @@ Android SDK). Native builds happen on EAS; see README "Building".
   (`src/bridge/document-start.ts`).
 - **Nothing here has run on a device** unless README "First time on a
   device" has been worked through. Say what was and was not verified.
+- **Keep `limitsNavigationsToAppBoundDomains` and `WKAppBoundDomains`
+  together.** They are what lets WKWebView run the site's offline service
+  worker (`../docs/guides/offline.md`), and both come from
+  `site.appBoundDomains` in `app.config.ts`. With the limit on, a site host
+  missing from the list cannot even load. With the list present and the
+  limit off, WebKit treats the page as not app-bound, and no worker runs.
 - **Do not add `sharedCookiesEnabled`.** It hangs the main thread on iOS. The
   WebView owns the session; native code makes no authenticated requests.
 - **Background location is declared for ride recording, and only for it.**
