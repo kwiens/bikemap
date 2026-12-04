@@ -47,6 +47,20 @@ interface Options {
   maxBatchSize?: number;
 }
 
+/** What the lock screen was told, in order. */
+function fakeLockScreen() {
+  const calls: string[] = [];
+  return {
+    calls,
+    refresh: () => {
+      calls.push('refresh');
+    },
+    clear: () => {
+      calls.push('clear');
+    },
+  };
+}
+
 function harness(options: Options = {}) {
   const storage = memoryJournalStorage();
   const journal = options.journal ?? createRideJournal(storage);
@@ -63,6 +77,7 @@ function harness(options: Options = {}) {
   } satisfies BackgroundLocationAdapter;
   const events: PageEvent[] = [];
   const log = vi.fn();
+  const lockScreen = fakeLockScreen();
   const controller = createRecordingController({
     journal,
     location,
@@ -76,6 +91,8 @@ function harness(options: Options = {}) {
     },
     log,
     maxBatchSize: options.maxBatchSize,
+    lockScreen,
+    now: () => STARTED_AT,
   });
   const handle = (command: RecordingCommand) => controller.handle(command);
   const start = (recordingId = 'ride-1', requestId = 1) =>
@@ -96,6 +113,7 @@ function harness(options: Options = {}) {
     journal,
     storage,
     location,
+    lockScreen,
     events,
     log,
     controller,
@@ -533,5 +551,73 @@ describe('recover', () => {
     await h.controller.idle();
     expect(h.journal.snapshot()).toBeNull();
     expect(h.location.stop).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('the lock screen', () => {
+  it('shows a background recording once started, follows pauses and clears on stop', async () => {
+    const h = harness();
+    h.start();
+    await h.controller.idle();
+    expect(h.lockScreen.calls).toEqual(['refresh']);
+    h.handle({
+      type: 'recording/pause',
+      recordingId: 'ride-1',
+      at: STARTED_AT + 1,
+    });
+    h.handle({
+      type: 'recording/pause',
+      recordingId: 'ride-1',
+      at: STARTED_AT + 2,
+    });
+    h.handle({
+      type: 'recording/resume',
+      recordingId: 'ride-1',
+      at: STARTED_AT + 3,
+    });
+    h.handle({ type: 'recording/stop', recordingId: 'ride-1' });
+    expect(h.lockScreen.calls).toEqual([
+      'refresh',
+      'refresh', // the repeated pause changed nothing
+      'refresh',
+      'clear',
+    ]);
+  });
+
+  it('shows nothing for a ride the page records in the foreground', async () => {
+    const h = harness({ permission: false });
+    h.start();
+    await h.controller.idle();
+    expect(h.lockScreen.calls).toEqual([]);
+  });
+
+  it('after a launch: clears what a killed app left, keeps a surviving recording', async () => {
+    const lost = harness();
+    lost.journal.open('ride-1', STARTED_AT, 'background');
+    await lost.controller.recover();
+    expect(lost.lockScreen.calls).toEqual(['clear']);
+
+    const idle = harness();
+    await idle.controller.recover();
+    expect(idle.lockScreen.calls).toEqual(['clear']);
+
+    const surviving = harness({ isStarted: true });
+    surviving.journal.open('ride-1', STARTED_AT, 'background');
+    await surviving.controller.recover();
+    expect(surviving.lockScreen.calls).toEqual(['refresh']);
+  });
+
+  it('never lets a lock screen failure break recording', async () => {
+    const h = harness();
+    h.lockScreen.refresh = () => {
+      throw new Error('ActivityKit said no');
+    };
+    h.start();
+    await h.controller.idle();
+    expect(h.journal.snapshot()?.status).toBe('recording');
+    expect(h.log).toHaveBeenCalledWith(
+      'Could not update the lock screen',
+      expect.any(Error),
+    );
   });
 });
