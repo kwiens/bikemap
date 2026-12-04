@@ -18,10 +18,33 @@ const ANDROID_OFFLINE_CODES = new Set([
   -8, // ERROR_TIMEOUT
 ]);
 
-export function isOfflineError(os: string, code: number): boolean {
-  return os === 'ios'
-    ? IOS_OFFLINE_CODES.has(code)
-    : ANDROID_OFFLINE_CODES.has(code);
+/**
+ * How a navigation fails when the site's service worker could not answer
+ * it: its network fetch failed and it had no saved copy of the page (the
+ * first launch, offline). The worker rejects only then, so it means offline.
+ *
+ * - iOS: WebKit wraps the rejection as domain `WebKitServiceWorker`, code 0
+ *   (FetchEvent::createResponseError in WebCore).
+ * - Android: Chromium commits the navigation with net::ERR_FAILED
+ *   (service_worker_main_resource_loader.cc), which the WebView reports as
+ *   ERROR_UNKNOWN, -1 (AwWebResourceError.convertErrorCode). Nothing else
+ *   the app loads is likely to fail that way; if something does, the cost
+ *   is the offline wording on a screen with the same retry.
+ */
+const IOS_SERVICE_WORKER_ERROR_DOMAIN = 'WebKitServiceWorker';
+const ANDROID_UNKNOWN_ERROR = -1;
+
+export function isOfflineError(
+  os: string,
+  code: number,
+  domain?: string,
+): boolean {
+  if (os === 'ios') {
+    return (
+      IOS_OFFLINE_CODES.has(code) || domain === IOS_SERVICE_WORKER_ERROR_DOMAIN
+    );
+  }
+  return ANDROID_OFFLINE_CODES.has(code) || code === ANDROID_UNKNOWN_ERROR;
 }
 
 /**

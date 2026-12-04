@@ -209,8 +209,19 @@ export async function loadOptimizedMapStyle(
   apiUrl.searchParams.set('optimize', 'true');
   apiUrl.searchParams.set('access_token', accessToken);
 
+  let response: Response;
   try {
-    const response = await fetch(apiUrl, { signal });
+    response = await fetch(apiUrl, { signal });
+  } catch (error) {
+    if (signal?.aborted) throw error;
+    // No answer at all: the device is offline (or Mapbox unreachable). The
+    // configured style would fail the same way and leave no map at all, so
+    // draw our own trails and routes on a blank one instead.
+    console.warn('Mapbox style unreachable; using the offline style.', error);
+    return offlineMapStyle();
+  }
+
+  try {
     if (!response.ok) {
       throw new Error(`Mapbox style request failed (${response.status})`);
     }
@@ -229,6 +240,66 @@ export async function loadOptimizedMapStyle(
     );
     return styleUrl;
   }
+}
+
+/** Behind the map when the basemap cannot load; the app's loading grey. */
+const OFFLINE_BACKGROUND_COLOR = '#f3f4f6';
+
+/**
+ * The style the map falls back to with no connection: no basemap, only a
+ * background, so the city's own layers (added after load) still draw.
+ *
+ * Mapbox's terms forbid caching its styles and tiles outside its SDKs, so
+ * the service worker never stores them and offline this is the basemap.
+ * `glyphs` lets label layers be added; their text appears only for fonts
+ * the browser still has cached. No sprite: a sprite that fails to load is a
+ * style error, and icon layers simply draw nothing without one.
+ */
+export function offlineMapStyle(): mapboxgl.StyleSpecification {
+  return {
+    version: 8,
+    glyphs: 'mapbox://fonts/mapbox/{fontstack}/{range}.pbf',
+    sources: {},
+    layers: [
+      {
+        id: 'offline-background',
+        type: 'background',
+        paint: { 'background-color': OFFLINE_BACKGROUND_COLOR },
+      },
+    ],
+  };
+}
+
+/**
+ * Resolves on the map's first `load`, rejects if its style cannot load.
+ *
+ * A tile that fails is not fatal: offline most of them do, and the map is
+ * still worth showing. A style that fails while the device is offline (a
+ * style the HTTP cache had, whose imports it did not) is replaced once by
+ * the offline style rather than leaving no map at all.
+ */
+export function waitForMapLoad(
+  map: mapboxgl.Map,
+  isOffline: () => boolean = () => navigator.onLine === false,
+): Promise<void> {
+  return new Promise((resolve, reject) => {
+    let isUsingOfflineStyle = false;
+    const handleError = (event: { error?: Error; tile?: unknown }) => {
+      if (event.tile) return;
+      if (!isUsingOfflineStyle && isOffline()) {
+        isUsingOfflineStyle = true;
+        map.setStyle(offlineMapStyle());
+        return;
+      }
+      map.off('error', handleError);
+      reject(event.error ?? new Error('Mapbox style failed to load'));
+    };
+    map.on('error', handleError);
+    map.once('load', () => {
+      map.off('error', handleError);
+      resolve();
+    });
+  });
 }
 
 // Route utilities

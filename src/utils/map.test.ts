@@ -14,6 +14,8 @@ import {
   hideStrayStyleLayers,
   removeStrayTrailDataFromStyle,
   loadOptimizedMapStyle,
+  offlineMapStyle,
+  waitForMapLoad,
   detectTrailAtPoint,
   toLngLatBounds,
   loadCuratedGeojson,
@@ -1542,6 +1544,85 @@ describe('removeStyleOwnedBikeRoutes', () => {
     } finally {
       global.fetch = previousFetch;
     }
+  });
+});
+
+describe('offline basemap', () => {
+  it('draws on the blank offline style when the style request gets no answer', async () => {
+    const previousFetch = global.fetch;
+    global.fetch = vi.fn().mockRejectedValue(new TypeError('Load failed'));
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+    try {
+      await expect(
+        loadOptimizedMapStyle(
+          testProvider('test-token', 'mapbox://styles/example/style'),
+          false,
+        ),
+      ).resolves.toEqual(offlineMapStyle());
+    } finally {
+      global.fetch = previousFetch;
+      warn.mockRestore();
+    }
+  });
+
+  it('has no sources and no sprite, so nothing in it can fail to load', () => {
+    const style = offlineMapStyle();
+
+    expect(style.sources).toEqual({});
+    expect(style.sprite).toBeUndefined();
+    expect(style.layers.map((layer) => layer.type)).toEqual(['background']);
+  });
+
+  function fakeLoadingMap() {
+    const handlers = new Map<string, Set<(event: object) => void>>();
+    const map = {
+      on: vi.fn((type: string, handler: (event: object) => void) => {
+        if (!handlers.has(type)) handlers.set(type, new Set());
+        handlers.get(type)?.add(handler);
+      }),
+      once: vi.fn((type: string, handler: (event: object) => void) =>
+        map.on(type, handler),
+      ),
+      off: vi.fn((type: string, handler: (event: object) => void) =>
+        handlers.get(type)?.delete(handler),
+      ),
+      setStyle: vi.fn(),
+      fire: (type: string, event: object = {}) =>
+        handlers.get(type)?.forEach((handler) => handler(event)),
+    };
+    return map;
+  }
+
+  it('does not give up on the map when tiles fail to load', async () => {
+    const map = fakeLoadingMap();
+    const loaded = waitForMapLoad(map as unknown as mapboxgl.Map, () => false);
+
+    map.fire('error', { error: new Error('tile'), tile: {} });
+    map.fire('load');
+
+    await expect(loaded).resolves.toBeUndefined();
+  });
+
+  it('swaps in the offline style once when the style fails offline', async () => {
+    const map = fakeLoadingMap();
+    const loaded = waitForMapLoad(map as unknown as mapboxgl.Map, () => true);
+
+    map.fire('error', { error: new Error('Failed to load imports') });
+    map.fire('load');
+
+    await expect(loaded).resolves.toBeUndefined();
+    expect(map.setStyle).toHaveBeenCalledExactlyOnceWith(offlineMapStyle());
+  });
+
+  it('reports a style that fails online (a revoked token)', async () => {
+    const map = fakeLoadingMap();
+    const loaded = waitForMapLoad(map as unknown as mapboxgl.Map, () => false);
+
+    map.fire('error', { error: new Error('Unauthorized') });
+
+    await expect(loaded).rejects.toThrow('Unauthorized');
+    expect(map.setStyle).not.toHaveBeenCalled();
   });
 });
 

@@ -215,6 +215,7 @@ describe('native ride store: migration', () => {
     const rides = createNativeRides(host.transport, local.mirror);
 
     expect(ids(await rides.list())).toEqual(['r3', 'r2', 'r1']);
+    await rides.copied();
     expect(host.saves()).toHaveLength(3);
     expect(
       host.saves().every((c) => c.type === 'rides/save' && c.ifAbsent),
@@ -226,6 +227,7 @@ describe('native ride store: migration', () => {
 
     // Nothing left to copy.
     await rides.list();
+    await rides.copied();
     expect(host.saves()).toHaveLength(3);
   });
 
@@ -245,6 +247,7 @@ describe('native ride store: migration', () => {
     const first = createNativeRides(host.transport, local.mirror);
     // Every ride is still shown: the unsent ones from the mirror.
     expect(ids(await first.list())).toEqual(['r3', 'r2', 'r1']);
+    await first.copied();
     expect(host.rides.size).toBe(1);
     const [copied] = host.rides.keys();
 
@@ -253,6 +256,7 @@ describe('native ride store: migration', () => {
     host.sent.length = 0;
     const second = createNativeRides(host.transport, local.mirror);
     expect(ids(await second.list())).toEqual(['r3', 'r2', 'r1']);
+    await second.copied();
     expect(
       host
         .saves()
@@ -282,6 +286,7 @@ describe('native ride store: migration', () => {
     const host = fakeHost();
     const rides = createNativeRides(host.transport, memoryMirror([odd]).mirror);
     await rides.list();
+    await rides.copied();
     expect(host.rides.get('r1')?.stats.elevationMin).toBe(0);
     expect(host.rides.get('r1')?.points[0].altitude).toBeNull();
   });
@@ -292,7 +297,9 @@ describe('native ride store: migration', () => {
     host.behave((c) => (c.type === 'rides/save' ? 'invalid' : 'answer'));
     const rides = createNativeRides(host.transport, local.mirror);
     expect(ids(await rides.list())).toEqual(['r1']);
+    await rides.copied();
     expect(ids(await rides.list())).toEqual(['r1']);
+    await rides.copied();
     expect(host.saves()).toHaveLength(1);
   });
 });
@@ -303,6 +310,7 @@ describe('native ride store: page and host disagree', () => {
     const host = fakeHost([ride('r2')], ['r1']);
     const rides = createNativeRides(host.transport, local.mirror);
     expect(ids(await rides.list())).toEqual(['r2']);
+    await rides.copied();
     expect(local.rides.has('r1')).toBe(false);
     expect(host.saves()).toHaveLength(0);
   });
@@ -312,13 +320,16 @@ describe('native ride store: page and host disagree', () => {
     const host = fakeHost([ride('r1', { name: 'Renamed in the app' })]);
     const rides = createNativeRides(host.transport, local.mirror);
     expect((await rides.list())[0].name).toBe('Renamed in the app');
+    await rides.copied();
     expect(local.rides.get('r1')?.name).toBe('Renamed in the app');
   });
 
   it('never overwrites the host copy with the mirror', async () => {
     const local = memoryMirror([ride('r1', { name: 'Stale' })]);
     const host = fakeHost([ride('r1', { name: 'Kept' })]);
-    await createNativeRides(host.transport, local.mirror).list();
+    const rides = createNativeRides(host.transport, local.mirror);
+    await rides.list();
+    await rides.copied();
     expect(host.rides.get('r1')?.name).toBe('Kept');
     expect(host.saves()).toHaveLength(0);
   });
@@ -328,6 +339,7 @@ describe('native ride store: page and host disagree', () => {
     const host = fakeHost();
     const rides = createNativeRides(host.transport, local.mirror);
     expect(ids(await rides.list())).toEqual(['r1']);
+    await rides.copied();
     expect(host.rides.has('r1')).toBe(true);
   });
 
@@ -336,6 +348,7 @@ describe('native ride store: page and host disagree', () => {
     const host = fakeHost([ride('r1')]);
     const rides = createNativeRides(host.transport, local.mirror);
     expect(ids(await rides.list())).toEqual(['r1']);
+    await rides.copied();
     expect(local.rides.has('r1')).toBe(false);
     expect(await rides.load('r1')).toEqual(ride('r1'));
     await Promise.resolve();
@@ -397,6 +410,7 @@ describe('native ride store: writes', () => {
     expect(local.rides.has('r1')).toBe(true);
     host.behave(() => 'answer');
     expect(ids(await rides.list())).toEqual(['r1']);
+    await rides.copied();
     expect(host.rides.has('r1')).toBe(true);
   });
 
@@ -459,6 +473,7 @@ describe('native ride store: writes', () => {
     expect(local.rides.has('r2')).toBe(true);
     local.breakWrites(false);
     expect(ids(await rides.list())).toEqual([]);
+    await rides.copied();
     expect(local.rides.has('r2')).toBe(false);
   });
 
@@ -471,8 +486,78 @@ describe('native ride store: writes', () => {
     const before = rides.list();
     await rides.save(ride('r1'));
     const after = await rides.list();
+    await rides.copied();
     await before;
     expect(ids(after)).toEqual(['r1']);
+  });
+
+  it('lists without waiting for the copy', async () => {
+    vi.useFakeTimers();
+    const local = memoryMirror([ride('r1'), ride('r2')]);
+    const host = fakeHost();
+    host.behave((c) => (c.type === 'rides/save' ? 'silent' : 'answer'));
+    const rides = createNativeRides(host.transport, local.mirror);
+    // Resolves while the first copy is still waiting for the host.
+    expect(ids(await rides.list())).toEqual(['r2', 'r1']);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(host.saves()).toHaveLength(1);
+    await vi.runAllTimersAsync();
+    await rides.copied();
+  });
+
+  it('does not copy up twice when lists overlap a running copy', async () => {
+    const local = memoryMirror([ride('r1'), ride('r2'), ride('r3')]);
+    const host = fakeHost();
+    const rides = createNativeRides(host.transport, local.mirror);
+    await Promise.all([rides.list(), rides.list(), rides.list()]);
+    await rides.list();
+    await rides.copied();
+    const sentIds = host
+      .saves()
+      .map((c) => (c.type === 'rides/save' ? c.ride.id : ''));
+    expect(new Set(sentIds).size).toBe(3);
+    expect([...host.rides.keys()].sort()).toEqual(['r1', 'r2', 'r3']);
+  });
+
+  it('never brings back a ride deleted while it waited to be copied', async () => {
+    const local = memoryMirror([ride('r1'), ride('r2')]);
+    const host = fakeHost();
+    const rides = createNativeRides(host.transport, local.mirror);
+    await rides.list();
+    // The mirror's delete fails, so only the store's memory of the delete
+    // stops the queued copy.
+    local.breakWrites();
+    await rides.delete('r1');
+    await rides.copied();
+    expect(host.rides.has('r1')).toBe(false);
+    expect(host.deleted.has('r1')).toBe(true);
+  });
+
+  it('copies a ride renamed while it waited with its new name', async () => {
+    const local = memoryMirror([ride('r1'), ride('r2')]);
+    const host = fakeHost();
+    const rides = createNativeRides(host.transport, local.mirror);
+    await rides.list();
+    await rides.rename('r1', 'Hills');
+    await rides.rename('r2', 'Valley');
+    await rides.copied();
+    expect(host.rides.get('r1')?.name).toBe('Hills');
+    expect(host.rides.get('r2')?.name).toBe('Valley');
+  });
+
+  it('stops copying when the host fails, and retries at the next list', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const local = memoryMirror([ride('r1'), ride('r2'), ride('r3')]);
+    const host = fakeHost();
+    host.behave((c) => (c.type === 'rides/save' ? 'storage' : 'answer'));
+    const rides = createNativeRides(host.transport, local.mirror);
+    await rides.list();
+    await rides.copied();
+    expect(host.saves()).toHaveLength(1);
+    host.behave(() => 'answer');
+    await rides.list();
+    await rides.copied();
+    expect(host.rides.size).toBe(3);
   });
 
   it('reports no quota inside the app', async () => {

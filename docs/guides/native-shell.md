@@ -308,7 +308,11 @@ host's answer with the mirror, one ride at a time:
 - A name that differs is replaced by the host's.
 
 The list shown is the host's rides plus any that have not been copied up yet.
-Nothing leaves IndexedDB because it was copied, so a copy interrupted by a
+The list does not wait for the copy: it runs behind it, one ride at a time,
+and stops at the first failure. Saves, renames and deletes take turns with
+it, so a copy in flight never overwrites a rename, and a ride deleted in
+this session is never copied up again. Nothing leaves IndexedDB because it
+was copied, so a copy interrupted by a
 reload, a killed app or a failing host simply continues at the next list. A
 ride the host answers `invalid` is not sent again in that page session.
 
@@ -458,6 +462,9 @@ transport and each service against a fake transport.
 - It does not send a hello/handshake. Validated injected metadata is the
   announcement; service selection happens on the first device action. The
   `recording/sync` on load is a query that prompts for nothing.
+- It does not ask the host for anything offline. The site's own service
+  worker answers from saved copies (`docs/guides/offline.md`); on iOS that
+  needs the host's `WKAppBoundDomains` and `limitsNavigationsToAppBoundDomains`.
 - In a browser, or with a host that lacks `rides`, rides are stored in the
   WebView's IndexedDB; with `rides` the host stores them and IndexedDB keeps a
   mirror. Settings use cookies. While a ride is recorded in the background,

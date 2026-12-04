@@ -18,5 +18,5 @@ export async function getCityContent(cityId: CityId): Promise<FullCityContent> {
     getCityRoutes(cityId),
     getCityAttractions(cityId),
   ]);
-  return { cityId, routes, trails, attractions };
+  return { cityId, routes, trails, attractions, readAtMs: Date.now() };
 }

@@ -63,6 +63,7 @@ import {
   ensureInlineRoutes,
   routeLabelLayerId,
   loadOptimizedMapStyle,
+  waitForMapLoad,
   queryNearbyLineFeatures,
   registerPointerCursor,
   osmTrailAtPoint,
@@ -843,13 +844,9 @@ const MapboxMap = memo(function MapboxMap({
           });
 
           // Wait for the style to load, but give up if it errors so the
-          // fallback can render instead of waiting forever.
-          await new Promise<void>((resolve, reject) => {
-            newMap.on('load', () => resolve());
-            newMap.once('error', (event: { error?: Error }) =>
-              reject(event.error ?? new Error('Mapbox style failed to load')),
-            );
-          });
+          // fallback can render instead of waiting forever. Offline, a style
+          // that cannot load is swapped for the blank offline one.
+          await waitForMapLoad(newMap);
           if (cancelled || map.current !== newMap) return;
 
           const routeBeforeId = routeLabelLayerId(newMap.getStyle().layers);

@@ -17,6 +17,15 @@ describe('isOfflineError', () => {
     // iOS: bad URL.
     expect(isOfflineError('ios', -1000)).toBe(false);
   });
+
+  it('reads a service worker that could not answer a navigation as offline', () => {
+    // First launch with no signal: the worker has no saved page.
+    expect(isOfflineError('ios', 0, 'WebKitServiceWorker')).toBe(true);
+    expect(isOfflineError('android', -1)).toBe(true);
+    // Code 0 from anywhere else is not that.
+    expect(isOfflineError('ios', 0, 'WebKitErrorDomain')).toBe(false);
+    expect(isOfflineError('ios', 0)).toBe(false);
+  });
 });
 
 describe('isCancelledLoad', () => {

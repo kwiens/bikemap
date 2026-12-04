@@ -38,12 +38,18 @@ export interface CityContent extends Partial<CityContentData> {
   cityId: CityId;
   // Marker consumers receive the city-checked list as a prop.
   attractions?: MapFeature[];
+  /**
+   * When the server read this bundle (epoch ms). A page the service worker
+   * saved carries the time of its last online launch, which is how old the
+   * trails and routes the rider sees offline are.
+   */
+  readAtMs?: number;
 }
 
 /** What the full page reads: every list, so a type added to `CityContentData`
  *  but not to `getCityContent` is a type error, not a silently empty store. */
 export type FullCityContent = CityContentData &
-  Required<Pick<CityContent, 'cityId' | 'attractions'>>;
+  Required<Pick<CityContent, 'cityId' | 'attractions' | 'readAtMs'>>;
 
 /**
  * Publish server-read content into the stores, during render, before any
