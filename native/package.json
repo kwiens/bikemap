@@ -3,11 +3,13 @@
   "version": "1.0.0",
   "main": "index.ts",
   "dependencies": {
+    "@expo/ui": "58.1.0",
     "expo": "58.1.1",
     "expo-build-properties": "58.0.12",
     "expo-constants": "58.0.16",
     "expo-dev-client": "58.0.22",
     "expo-file-system": "58.0.16",
+    "expo-haptics": "58.0.8",
     "expo-keep-awake": "58.0.4",
     "expo-linking": "58.0.17",
     "expo-location": "58.0.24",
@@ -17,6 +19,7 @@
     "expo-system-ui": "58.0.7",
     "expo-task-manager": "58.0.15",
     "expo-updates": "58.0.23",
+    "expo-widgets": "58.0.31",
     "react": "19.3.0",
     "react-native": "0.88.1",
     "react-native-safe-area-context": "5.11.1",
@@ -41,5 +44,15 @@
     "dedupe:check": "pnpm dedupe --check"
   },
   "private": true,
-  "packageManager": "pnpm@11.0.6"
+  "packageManager": "pnpm@11.0.6",
+  "expo": {
+    "autolinking": {
+      "android": {
+        "exclude": [
+          "expo-widgets",
+          "@expo/ui"
+        ]
+      }
+    }
+  }
 }

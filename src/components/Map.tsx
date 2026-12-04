@@ -64,6 +64,7 @@ import {
   ensureInlineRoutes,
   routeLabelLayerId,
   loadOptimizedMapStyle,
+  refreshMapContent,
   waitForMapLoad,
   queryNearbyLineFeatures,
   registerPointerCursor,
@@ -82,7 +83,14 @@ import {
   toLngLatBounds,
 } from '@/utils/map';
 import { splitRideSegments } from '@/data/ride';
-import { mapConfig } from '@/config/map.config';
+import { activeCityId, mapConfig } from '@/config/map.config';
+import type { BikeRoute } from '@/data/bike-routes';
+import { slugForTrail } from '@/data/mountain-bike-trails';
+import {
+  getOldestSavedContentMs,
+  saveOfflineCopies,
+  shouldRefreshMapContent,
+} from '@/utils/offline-copies';
 import {
   MAP_EVENTS,
   type MapEventDetails,
@@ -94,6 +102,7 @@ import { useMapEvent } from '@/hooks/useMapEvent';
 import { clearMapReady, onMapReady, setMapReady } from '@/utils/map-ready';
 import { prefersReducedMotion } from '@/utils/reduced-motion';
 import { getSheetInset, onSheetInsetChange } from '@/utils/sheet-inset';
+import { announcePageReady } from '@/platform/native/page-ready';
 import { fetchRouteCollection, runtimeRouteIds } from '@/utils/route-source';
 
 // Ride recording is unreachable in embed mode, and its subtree (history, GPX,
@@ -148,11 +157,19 @@ const MapboxMap = memo(function MapboxMap({
   const mapContainer = useRef<HTMLDivElement>(null);
   const map = useRef<mapboxgl.Map | null>(null);
   const routeArrows = useRef<RouteArrowOverlay | null>(null);
+  // The runtime routes drawn from the route GeoJSON, for refreshing it.
+  const inlineRoutesRef = useRef<BikeRoute[]>([]);
 
   const [recordingActive, setRecordingActive] = useState(false);
   // Set when init throws or the style errors — a token can be present but
   // revoked, which `hasMapboxToken` (a build-time constant) cannot detect.
   const [mapFailed, setMapFailed] = useState(false);
+
+  // MapUnavailable is this page's finished first screen; the app's splash
+  // screen must not wait out its timeout over it.
+  useEffect(() => {
+    if (!hasMapboxToken || mapFailed) announcePageReady();
+  }, [mapFailed]);
 
   // Track markers for attractions and bike resources
   const attractionMarkers = useRef<MarkerManager>(new MarkerManager());
@@ -801,6 +818,39 @@ const MapboxMap = memo(function MapboxMap({
     [attractions],
   );
 
+  // Regaining signal or returning to the app fetches the trails and routes
+  // again when the map shows saved copies or has been open for a while, so
+  // a rider who opened it offline, or left it in the background for a day,
+  // gets current lines without a reload.
+  useEffect(() => {
+    let lastLoadedAtMs = Date.now();
+    const refreshIfStale = () => {
+      const currentMap = map.current;
+      if (!currentMap) return;
+      const nowMs = Date.now();
+      const isStale = shouldRefreshMapContent({
+        isOnline: navigator.onLine,
+        isVisible: document.visibilityState === 'visible',
+        lastLoadedAtMs,
+        nowMs,
+        isShowingSavedCopies: getOldestSavedContentMs() !== null,
+      });
+      if (!isStale) return;
+      lastLoadedAtMs = nowMs;
+      void refreshMapContent(
+        currentMap,
+        bikeRoutesUrl,
+        inlineRoutesRef.current,
+      );
+    };
+    window.addEventListener('online', refreshIfStale);
+    document.addEventListener('visibilitychange', refreshIfStale);
+    return () => {
+      window.removeEventListener('online', refreshIfStale);
+      document.removeEventListener('visibilitychange', refreshIfStale);
+    };
+  }, []);
+
   // Initialize map on component mount
   useEffect(() => {
     if (map.current) {
@@ -905,6 +955,7 @@ const MapboxMap = memo(function MapboxMap({
           const configuredInlineRoutes = bikeRoutes.filter((route) =>
             configuredInlineIds.has(route.id),
           );
+          inlineRoutesRef.current = configuredInlineRoutes;
           if (bikeRoutesUrl) {
             ensureInlineRoutes(
               newMap,
@@ -1054,7 +1105,12 @@ const MapboxMap = memo(function MapboxMap({
                   : routeFeature.layer?.id;
               if (bikeRoutes.some((route) => route.id === routeId)) {
                 e.preventDefault();
-                selectionStore.select({ kind: 'route', routeId });
+                selectionStore.select(
+                  { kind: 'route', routeId },
+                  {
+                    isRiderChoice: true,
+                  },
+                );
                 return;
               }
             }
@@ -1079,7 +1135,12 @@ const MapboxMap = memo(function MapboxMap({
                   : null;
               if (trailName) {
                 e.preventDefault();
-                selectionStore.select({ kind: 'trail', trailName });
+                selectionStore.select(
+                  { kind: 'trail', trailName },
+                  {
+                    isRiderChoice: true,
+                  },
+                );
                 return;
               }
             }
@@ -1157,6 +1218,13 @@ const MapboxMap = memo(function MapboxMap({
           unsubscribeSelection = selectionStore.subscribe(applySelection);
           applySelection();
           setMapReady();
+          // After Mapbox's 'load': the map is drawn, not a grey placeholder.
+          announcePageReady();
+          // After the map is up, so it never competes with the first draw.
+          saveOfflineCopies(
+            activeCityId,
+            getMountainBikeTrails().map(slugForTrail),
+          );
         } catch (error) {
           if (!cancelled) {
             console.error('Error initializing map:', error);
@@ -1273,7 +1341,7 @@ const MapboxMap = memo(function MapboxMap({
       {toastMessage && (
         <div
           className={cn(
-            'absolute left-1/2 -translate-x-1/2 bg-black/65 text-white px-6 py-3 rounded-lg text-base font-medium z-1000 shadow-[0_4px_12px_rgba(0,0,0,0.3)] pointer-events-none animate-toast-fade-in top-[calc(1.25rem+env(safe-area-inset-top))]',
+            'absolute left-1/2 -translate-x-1/2 bg-black/65 text-white px-6 py-3 rounded-lg text-base font-medium z-1000 shadow-[0_4px_12px_rgba(0,0,0,0.3)] pointer-events-none animate-toast-fade-in top-[calc(1.25rem+var(--safe-top))]',
             toastFadingOut && 'animate-toast-fade-out',
           )}
         >
@@ -1300,9 +1368,8 @@ const MapboxMap = memo(function MapboxMap({
           role="button"
           tabIndex={0}
           className={cn(
-            'fixed right-[18px] top-[calc(184px+env(safe-area-inset-top))] w-10 h-10 rounded-full cursor-pointer z-501 shadow-[0_2px_4px_rgba(0,0,0,0.2)] text-white flex items-center justify-center bg-white transition-[background-color,top] duration-200 [&_svg]:w-5 active:bg-[#e5e5e5]',
-            recordingActive &&
-              'max-md:top-[calc(244px+env(safe-area-inset-top))]',
+            'fixed right-[calc(18px+var(--safe-right))] top-[calc(184px+var(--safe-top))] w-10 h-10 rounded-full cursor-pointer z-501 shadow-[0_2px_4px_rgba(0,0,0,0.2)] text-white flex items-center justify-center bg-white transition-[background-color,top] duration-200 [&_svg]:w-5 active:bg-[#e5e5e5]',
+            recordingActive && 'max-md:top-[calc(244px+var(--safe-top))]',
             tracking.isTracking &&
               !tracking.isCompassMode &&
               'bg-[rgb(165,240,255)] active:bg-[rgb(145,220,235)]',

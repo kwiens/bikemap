@@ -1,10 +1,11 @@
 import * as Linking from 'expo-linking';
 import * as SplashScreen from 'expo-splash-screen';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   AppState,
   BackHandler,
+  Keyboard,
   Platform,
   Pressable,
   StyleSheet,
@@ -23,17 +24,29 @@ import type {
   WebViewHttpErrorEvent,
 } from 'react-native-webview/lib/WebViewTypes';
 import { expoBackgroundLocation } from './adapters/background-location';
+import { expoHaptics } from './adapters/haptics';
 import { expoHeading } from './adapters/heading';
 import { rideJournal } from './adapters/journal-files';
+import { lockScreen } from './adapters/lock-screen';
 import { expoKeepAwake } from './adapters/keep-awake';
 import { expoLocation } from './adapters/location';
 import { rideStore } from './adapters/ride-files';
 import { expoShare } from './adapters/share';
-import { documentStartScript, isDocumentStart } from './bridge/document-start';
+import {
+  documentStartScript,
+  readDocumentStart,
+} from './bridge/document-start';
 import { HOST_INFO, createBridgeHost, type BridgeHost } from './bridge/host';
+import { safeAreaScript } from './bridge/safe-area';
 import { isCancelledLoad, isOfflineError } from './network-errors';
 import { appVariant, appVersion } from './runtime';
 import { isSiteUrl, site, sitePageForLink } from './site';
+import {
+  playStoreUrls,
+  type AndroidEngineComponent,
+  checkWebViewEngine,
+  type EngineCheck,
+} from './webview-engine';
 
 // How the page learns it is inside the app and what the app provides
 // (docs/guides/native-shell.md §1). An injected object rather than an early
@@ -61,9 +74,19 @@ function initialPageUrl(): string {
   return (link && sitePageForLink(link)) || site.url;
 }
 
-/** The splash screen is held until the first page is up, but never longer
- *  than this: a page that hangs must not look like a frozen app. */
+/** The splash screen is held until the page says its map is drawn
+ *  (`page/ready`), but never longer than this: a slow network, or a page
+ *  saved offline before it learned to say so, must not look like a frozen
+ *  app. */
 const SPLASH_TIMEOUT_MS = 8000;
+
+/**
+ * The loading cover goes once the page has loaded, or after this long
+ * regardless: a load that never reports finishing (a stalled subresource on
+ * a weak signal) must not leave the spinner over a page that works. The
+ * iFixit app learned the same and uses 10 s.
+ */
+const LOADING_COVER_TIMEOUT_MS = 15_000;
 
 type Failure = 'offline' | 'error';
 
@@ -76,16 +99,30 @@ type SiteWebView = WebView<object>;
  * The public map in a WebView, with the app answering its bridge commands:
  * GPS, keep-awake, the compass and the share sheet.
  *
- * On iOS the WebView is drawn edge to edge, under the status bar and the home
- * indicator. The page declares `viewport-fit=cover` and pads its controls
- * with `env(safe-area-inset-*)`, which WKWebView reports, so they clear the
- * notch while the map fills the screen. Android stays inset by the safe
- * areas: its WebViews report those insets inconsistently edge to edge, so
- * going full-bleed there needs device testing first.
+ * The WebView fills the screen on both platforms, as a native map app's map
+ * does: the status bar, the notch and the navigation bar or home indicator
+ * are drawn over it. The page keeps its controls clear of them with its
+ * `--safe-*` insets (bridge/safe-area.ts says where those come from), and a
+ * light scrim under the status bar keeps its dark icons legible over any
+ * part of the map. Device checks: README "Edge to edge".
  */
 export function MapShell() {
-  const safeAreaInsets = useSafeAreaInsets();
-  const insets = Platform.OS === 'ios' ? NO_INSETS : safeAreaInsets;
+  const insets = useSafeAreaInsets();
+  const keyboardHeight = useAndroidKeyboardHeight();
+  // WKWebView reports env(safe-area-inset-*) itself. Android WebView does
+  // only from version 136, so there the app passes what it measured. While
+  // the keyboard is up the WebView ends above it, so nothing is under the
+  // navigation bar.
+  const safeAreaInjection = useMemo(
+    () =>
+      safeAreaScript(
+        Platform.OS === 'android'
+          ? { ...insets, bottom: keyboardHeight > 0 ? 0 : insets.bottom }
+          : null,
+      ),
+    [insets, keyboardHeight],
+  );
+  const safeAreaInjectionRef = useRef(safeAreaInjection);
   const webViewRef = useRef<SiteWebView>(null);
   // Created and disposed by the effect below, so a remount (Fast Refresh,
   // Strict Mode) gets a fresh host instead of a disposed one that would
@@ -103,6 +140,17 @@ export function MapShell() {
   const [isWebProcessDead, setIsWebProcessDead] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
   const [failure, setFailure] = useState<Failure | null>(null);
+  // A WebView engine older than the site supports (webview-engine.ts). The
+  // engine cannot change while the app runs, so it is checked once.
+  const [staleEngine, setStaleEngine] = useState<StaleEngine | null>(null);
+  const hasCheckedEngineRef = useRef(false);
+
+  // Rotation, a navigation-bar mode change or a split screen moves the
+  // bars; the page hears about it without reloading.
+  useEffect(() => {
+    safeAreaInjectionRef.current = safeAreaInjection;
+    webViewRef.current?.injectJavaScript(safeAreaInjection);
+  }, [safeAreaInjection]);
 
   useEffect(() => {
     const host = createBridgeHost({
@@ -110,7 +158,12 @@ export function MapShell() {
       keepAwake: expoKeepAwake,
       heading: expoHeading,
       share: expoShare,
-      recording: { journal: rideJournal, location: expoBackgroundLocation },
+      haptics: expoHaptics,
+      recording: {
+        journal: rideJournal,
+        location: expoBackgroundLocation,
+        lockScreen,
+      },
       rides: rideStore,
       deliver: (json) => {
         // `receive` exists once the page has used a device service. The
@@ -120,6 +173,9 @@ export function MapShell() {
         );
       },
       log: (message, detail) => console.warn(`[bridge] ${message}`, detail),
+      // Not `onLoadEnd`, which fires over the page's grey "Loading map…"
+      // placeholder, before the map has drawn anything.
+      onPageReady: hideSplash,
     });
     hostRef.current = host;
     // Stored ride fixes stream to the page only while it can run.
@@ -139,6 +195,22 @@ export function MapShell() {
     const timer = setTimeout(hideSplash, SPLASH_TIMEOUT_MS);
     return () => clearTimeout(timer);
   }, []);
+
+  // A failed load never sends `page/ready`, and a page on an engine too old
+  // for the site may never get that far: the error or update screen is what
+  // the rider needs to see.
+  useEffect(() => {
+    if (failure || staleEngine) hideSplash();
+  }, [failure, staleEngine]);
+
+  useEffect(() => {
+    if (!isLoading) return;
+    const timer = setTimeout(
+      () => setIsLoading(false),
+      LOADING_COVER_TIMEOUT_MS,
+    );
+    return () => clearTimeout(timer);
+  }, [isLoading]);
 
   // Links the OS hands us while running (the app's own scheme, or the site's
   // https links once universal links are configured) open as pages of the
@@ -219,8 +291,24 @@ export function MapShell() {
     // A new document, whatever it is: the previous page's GPS watch and
     // screen hold have no owner any more. (Not `onLoadStart`, which also
     // fires for history changes inside one document; see document-start.ts.)
-    if (isDocumentStart(data)) {
+    const documentStart = readDocumentStart(data);
+    if (documentStart) {
       hostRef.current?.pageReloaded();
+      // Android can run the document-start injection after the page's own
+      // scripts, and the insets may have changed since it was built.
+      webViewRef.current?.injectJavaScript(safeAreaInjectionRef.current);
+      if (!hasCheckedEngineRef.current) {
+        hasCheckedEngineRef.current = true;
+        const check = checkWebViewEngine({
+          os: Platform.OS,
+          osVersion: Platform.Version,
+          userAgent: documentStart.userAgent,
+        });
+        if (!check.isSupported) {
+          console.warn('[webview] engine older than the site supports', check);
+          setStaleEngine(check);
+        }
+      }
       return;
     }
     // Commands are accepted only from our own pages: the bridge hands out
@@ -247,9 +335,9 @@ export function MapShell() {
     [],
   );
 
+  // The splash stays up past this: see `onPageReady`.
   const handleLoadEnd = useCallback(() => {
     setIsLoading(false);
-    hideSplash();
   }, []);
 
   const handleError = useCallback((event: WebViewErrorEvent) => {
@@ -259,7 +347,6 @@ export function MapShell() {
     // itself; on iOS a failed navigation leaves the previous page running.
     if (Platform.OS === 'android') hostRef.current?.pageReloaded();
     setFailure(isOfflineError(Platform.OS, code, domain) ? 'offline' : 'error');
-    hideSplash();
   }, []);
 
   const handleHttpError = useCallback((event: WebViewHttpErrorEvent) => {
@@ -268,6 +355,12 @@ export function MapShell() {
     // forMainFrame), so a failing API call or tile — the trails endpoint's
     // 503 with no database, which the page handles itself — never covers
     // the map. The origin check keeps an off-site page's failure out too.
+    //
+    // Any error document is shown as it is, so lift the splash for it: a
+    // platform page (Vercel's 401 behind deployment protection, a CDN 404)
+    // is not our layout and never sends `page/ready`. Our own 404 does, and
+    // lifting early for it costs nothing.
+    if (event.nativeEvent.statusCode >= 400) hideSplash();
     if (!isSiteUrl(event.nativeEvent.url)) return;
     if (event.nativeEvent.statusCode >= 500) setFailure('error');
   }, []);
@@ -278,27 +371,32 @@ export function MapShell() {
     webViewRef.current?.reload();
   }, []);
 
+  // What the Play Store button opens; iOS updates come from Settings.
+  const storeComponent =
+    staleEngine && staleEngine.component !== 'ios'
+      ? staleEngine.component
+      : null;
+
   return (
-    <View
-      style={[
-        styles.container,
-        {
-          paddingTop: insets.top,
-          paddingBottom: insets.bottom,
-          paddingLeft: insets.left,
-          paddingRight: insets.right,
-          backgroundColor: site.themeColor,
-        },
-      ]}
-    >
-      <View style={styles.page}>
+    <View style={styles.container}>
+      <View
+        style={[
+          styles.page,
+          // The keyboard and the navigation bar under it.
+          keyboardHeight > 0 && {
+            marginBottom: keyboardHeight + insets.bottom,
+          },
+        ]}
+      >
         <WebView<object>
           key={webViewGeneration}
           ref={webViewRef}
           source={{ uri: startUrl }}
           style={styles.webView}
           injectedJavaScriptObject={INJECTED_OBJECT}
-          injectedJavaScriptBeforeContentLoaded={DOCUMENT_START_SCRIPT}
+          injectedJavaScriptBeforeContentLoaded={
+            DOCUMENT_START_SCRIPT + safeAreaInjection
+          }
           onMessage={handleMessage}
           onLoadEnd={handleLoadEnd}
           onNavigationStateChange={handleNavigationStateChange}
@@ -353,6 +451,32 @@ export function MapShell() {
             <ActivityIndicator size="large" color="#1f2937" />
           </View>
         )}
+        {staleEngine && !failure && (
+          <View style={styles.cover}>
+            <Text style={styles.errorTitle}>
+              {STALE_ENGINE_TITLES[staleEngine.component]}
+            </Text>
+            <Text style={styles.errorBody}>
+              {staleEngineMessage(staleEngine)}
+            </Text>
+            {storeComponent && (
+              <Pressable
+                onPress={() => openPlayStoreListing(storeComponent)}
+                style={styles.retryButton}
+                accessibilityRole="button"
+              >
+                <Text style={styles.retryLabel}>Open the Play Store</Text>
+              </Pressable>
+            )}
+            <Pressable
+              onPress={() => setStaleEngine(null)}
+              style={styles.secondaryButton}
+              accessibilityRole="button"
+            >
+              <Text style={styles.secondaryLabel}>Continue anyway</Text>
+            </Pressable>
+          </View>
+        )}
         {failure && (
           <View style={styles.cover}>
             <Text style={styles.errorTitle}>
@@ -375,7 +499,68 @@ export function MapShell() {
           </View>
         )}
       </View>
+      <View
+        pointerEvents="none"
+        style={[styles.statusBarScrim, { height: insets.top + SCRIM_FADE }]}
+      />
     </View>
+  );
+}
+
+/**
+ * How far the software keyboard reaches above the navigation bar, on
+ * Android; 0 while it is hidden, and always 0 on iOS.
+ *
+ * Android 15 draws every app edge to edge, and then `adjustResize` no longer
+ * shrinks the window for the keyboard: the app has to. WebView 139 and later
+ * would shrink its own visual viewport where the keyboard overlaps it, but an
+ * older WebView does nothing and the keyboard covers the sidebar's search
+ * results. So the WebView ends above the keyboard, as it did before
+ * edge-to-edge. WKWebView handles the keyboard itself.
+ */
+function useAndroidKeyboardHeight(): number {
+  const [height, setHeight] = useState(0);
+  useEffect(() => {
+    if (Platform.OS !== 'android') return;
+    // React Native reports the keyboard's height above the navigation bar
+    // (ReactRootView: ime().bottom - systemBars().bottom), and reports again
+    // when it changes height while open.
+    const shown = Keyboard.addListener('keyboardDidShow', (event) => {
+      setHeight(Math.max(0, event.endCoordinates.height));
+    });
+    const hidden = Keyboard.addListener('keyboardDidHide', () => setHeight(0));
+    return () => {
+      shown.remove();
+      hidden.remove();
+    };
+  }, []);
+  return height;
+}
+
+type StaleEngine = Extract<EngineCheck, { isSupported: false }>;
+
+const STALE_ENGINE_TITLES: Record<StaleEngine['component'], string> = {
+  'android-chrome': 'Update Chrome',
+  'android-webview': 'Update Android System WebView',
+  ios: 'This map needs a newer iOS',
+};
+
+function staleEngineMessage({ component, current, required }: StaleEngine) {
+  switch (component) {
+    case 'android-chrome':
+      return `On this version of Android the map runs on Chrome, which needs to be version ${required} or later; this phone has ${current}. Update Chrome in the Play Store, then reopen ${site.name}. (If Chrome is turned off, update Android System WebView instead.)`;
+    case 'android-webview':
+      return `The map needs Android System WebView ${required} or later, and this phone has ${current}. Update it in the Play Store, then reopen ${site.name}.`;
+    case 'ios':
+      return `The map needs iOS ${required} or later, and this device has iOS ${current}. You can update in Settings › General › Software Update.`;
+  }
+}
+
+/** The Play Store app if it is there, its web page otherwise. */
+function openPlayStoreListing(component: AndroidEngineComponent): void {
+  const [appUrl, webUrl] = playStoreUrls(component);
+  void Linking.openURL(appUrl).catch(() =>
+    Linking.openURL(webUrl).catch(() => {}),
   );
 }
 
@@ -386,13 +571,24 @@ function hideSplash(): void {
 
 const PAGE_BACKGROUND = '#f3f4f6';
 
-const NO_INSETS = { top: 0, right: 0, bottom: 0, left: 0 };
+/** How far below the status bar the scrim fades out, in dp. */
+const SCRIM_FADE = 12;
 
 const styles = StyleSheet.create({
-  container: { flex: 1 },
-  // Overlays cover the page only, so Android's inset safe areas keep the
-  // theme colour.
+  container: { flex: 1, backgroundColor: PAGE_BACKGROUND },
   page: { flex: 1 },
+  // Dark status bar icons (App.tsx) over a light veil: legible over pale
+  // streets, dark forest and the sidebar's header alike, while the map still
+  // shows through. Android draws its own contrast scrim behind the 3-button
+  // navigation bar, and the gesture handle adapts to what is under it.
+  statusBarScrim: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    backgroundImage:
+      'linear-gradient(to bottom, rgba(255, 255, 255, 0.72) 0%, rgba(255, 255, 255, 0.55) 70%, rgba(255, 255, 255, 0) 100%)',
+  },
   webView: { flex: 1, backgroundColor: PAGE_BACKGROUND },
   cover: {
     position: 'absolute',
@@ -420,4 +616,10 @@ const styles = StyleSheet.create({
     backgroundColor: '#2563eb',
   },
   retryLabel: { color: '#fff', fontWeight: '600' },
+  secondaryButton: {
+    marginTop: 12,
+    paddingHorizontal: 20,
+    paddingVertical: 10,
+  },
+  secondaryLabel: { color: '#2563eb', fontWeight: '600' },
 });

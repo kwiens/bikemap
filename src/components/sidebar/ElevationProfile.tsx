@@ -47,6 +47,7 @@ import {
 } from '@fortawesome/free-solid-svg-icons';
 import { cn } from '@/lib/utils';
 import { activeCityId } from '@/config/map.config';
+import { elevationProfileUrls } from '@/utils/offline-copies';
 import { TOGGLE_BTN_CLASS, TOGGLE_ICON_CLASS } from '@/components/styles';
 const CHART_HEIGHT = 100;
 const CHART_PADDING_TOP = 4;
@@ -94,12 +95,9 @@ export async function loadProfile(
   city: CityId,
   signal: AbortSignal,
 ): Promise<ElevationProfileData> {
-  const encodedSlug = encodeURIComponent(slug);
+  const urls = elevationProfileUrls(slug, city);
   try {
-    return await fetchProfile(
-      `/api/map/elevation/${encodedSlug}?city=${encodeURIComponent(city)}`,
-      signal,
-    );
+    return await fetchProfile(urls.database, signal);
   } catch (error) {
     if (
       signal.aborted ||
@@ -107,7 +105,7 @@ export async function loadProfile(
     ) {
       throw error;
     }
-    return fetchProfile(`/data/elevation/${city}/${encodedSlug}.json`, signal);
+    return fetchProfile(urls.file, signal);
   }
 }
 
@@ -530,7 +528,7 @@ export function ElevationProfile() {
     <>
       {collapsed && isShowingLive && (
         /* Sits above whichever sheet rests at the bottom of the screen. */
-        <div className="fixed bottom-0 left-4 z-600 pointer-events-auto translate-y-[calc(-1*var(--sheet-inset,0px)-12px)] transition-transform duration-300">
+        <div className="fixed bottom-0 left-[calc(1rem+var(--safe-left))] z-600 pointer-events-auto translate-y-[calc(-1*var(--sheet-inset,0px)-12px)] transition-transform duration-300">
           {showButton}
         </div>
       )}
@@ -558,8 +556,10 @@ export function ElevationProfile() {
     return (
       <div
         className={cn(
-          'fixed bottom-[60px] z-600 pointer-events-auto',
-          sidebarOpen ? 'left-[296px] max-md:left-4' : 'left-4',
+          'fixed bottom-[calc(60px+var(--safe-bottom))] z-600 pointer-events-auto',
+          sidebarOpen
+            ? 'left-[calc(296px+var(--safe-left))] max-md:left-[calc(1rem+var(--safe-left))]'
+            : 'left-[calc(1rem+var(--safe-left))]',
         )}
       >
         {showButton}
@@ -766,10 +766,12 @@ export function ElevationProfile() {
   return (
     <div
       className={cn(
-        'fixed bottom-4 right-4 max-h-[calc(100dvh-6rem)] overflow-y-auto overscroll-contain bg-white rounded-lg shadow-[0_2px_12px_rgba(0,0,0,0.15)] px-4 pt-2.5 pb-1.5 z-600 pointer-events-auto transition-all duration-300',
-        'max-md:left-2 max-md:right-2 max-md:bottom-[max(60px,env(safe-area-inset-bottom))] max-md:px-3 max-md:pt-2 max-md:pb-2',
-        sidebarOpen ? 'left-[296px] max-md:hidden' : 'left-4',
-        ridesPanelOpen && 'right-[296px]',
+        'fixed bottom-[calc(1rem+var(--safe-bottom))] right-[calc(1rem+var(--safe-right))] max-h-[calc(100dvh-6rem-var(--safe-bottom))] overflow-y-auto overscroll-contain bg-white rounded-lg shadow-[0_2px_12px_rgba(0,0,0,0.15)] px-4 pt-2.5 pb-1.5 z-600 pointer-events-auto transition-all duration-300',
+        'max-md:left-[calc(0.5rem+var(--safe-left))] max-md:right-[calc(0.5rem+var(--safe-right))] max-md:bottom-[max(60px,env(safe-area-inset-bottom),calc(60px+var(--safe-bottom)))] max-md:px-3 max-md:pt-2 max-md:pb-2',
+        sidebarOpen
+          ? 'left-[calc(296px+var(--safe-left))] max-md:hidden'
+          : 'left-[calc(1rem+var(--safe-left))]',
+        ridesPanelOpen && 'right-[calc(296px+var(--safe-right))]',
       )}
     >
       {paneHeader}

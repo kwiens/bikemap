@@ -394,7 +394,8 @@ building it. Everything that touches a device capability goes through
 `src/platform/`:
 
 - **`types.ts`** defines the contracts: `GeolocationService`, `PositionWatch`,
-  `KeepAwakeService`, `HeadingService`, bundled as `PlatformServices` with a
+  `KeepAwakeService`, `HeadingService`, `HapticsService` (silent in a
+  browser), bundled as `PlatformServices` with a
   `kind: 'web' | 'native'`. Fixes are the app's own `PositionFix`, never a DOM
   `GeolocationPosition`; errors are `'permission-denied' | 'unavailable' |
   'timeout'`.
@@ -410,6 +411,10 @@ building it. Everything that touches a device capability goes through
   contract in [`docs/guides/native-shell.md`](docs/guides/native-shell.md));
   anything else is the browser. Change `protocol.ts` and that guide together.
   A capability the host doesn't claim keeps its web implementation.
+  Shell-only page behaviour keys off `isInsideNativeShell()`: the
+  `html[data-native-shell]` touch rules in `globals.css`, and `page/ready`
+  (`announcePageReady`), which lets the app hold its splash until the map
+  has drawn.
 - **`positions` is one shared, ref-counted GPS stream.** `useLocationTracking`
   (the dot, follow-me and compass mode) and `useRideRecording` both subscribe
   to it, so recording never starts a second watch. The first subscriber
@@ -431,6 +436,11 @@ building it. Everything that touches a device capability goes through
   `docs/guides/native-shell.md`). The in-progress checkpoint functions stay
   in `ride-storage.ts`. The saved shapes (`RecordedRide`, `RideSummary`) live
   in `platform/types.ts`, because the host may import only `src/platform`.
+- **`ride-totals.ts`** holds the recording rules shared with the Expo app
+  (accuracy limit, segment gap, auto-pause, distance), which folds its
+  background fixes into lock-screen time and distance. `useRideRecording`
+  takes its constants from there; `useRideRecording.parity.test.ts` fails
+  if the page and the app would show a rider different numbers.
 - **`useKeepAwake(active)`** holds the platform's screen lock; holders are
   counted, so tracking and recording can each hold it.
 - The GPS watch starts on the first explicit opt-in (locate button or Record),

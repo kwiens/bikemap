@@ -486,16 +486,18 @@ export function BottomSheet({
       onPointerDown={handlePointerDown}
       onKeyDown={handleKeyDown}
       className={cn(
-        'fixed inset-x-0 top-0 z-950 flex flex-col rounded-t-2xl shadow-[0_-2px_16px_rgba(0,0,0,0.18)] will-change-transform select-none data-dragging:cursor-grabbing',
+        'fixed inset-x-0 top-0 z-950 flex flex-col rounded-t-2xl pl-[var(--safe-left)] pr-[var(--safe-right)] shadow-[0_-2px_16px_rgba(0,0,0,0.18)] will-change-transform select-none data-dragging:cursor-grabbing',
         className,
       )}
       // Painted below the screen until the first measurement places it.
       style={{ transform: 'translate3d(0, 100vh, 0)' }}
     >
+      {/* Reads the safe areas the page uses (app insets included, see
+          globals.css): the peek clears the gesture bar / home indicator. */}
       <span
         ref={insetProbeRef}
         aria-hidden="true"
-        className="pointer-events-none absolute h-0 w-0 pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]"
+        className="pointer-events-none absolute h-0 w-0 pt-[var(--safe-top)] pb-[var(--safe-bottom)]"
       />
       <div ref={headerRef} className="shrink-0 touch-none">
         <button
@@ -524,7 +526,7 @@ export function BottomSheet({
             : 'overflow-hidden touch-none',
         )}
       >
-        <div ref={contentRef} className="pb-[env(safe-area-inset-bottom)]">
+        <div ref={contentRef} className="pb-[var(--safe-bottom)]">
           {children}
         </div>
       </div>

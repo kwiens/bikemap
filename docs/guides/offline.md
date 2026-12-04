@@ -13,16 +13,45 @@ work offline.
 | The map page (`/`, `/about`) | Opens | Service worker, saved on the last online launch |
 | Curated trails and routes | Draw | Service worker: `/api/map/trails`, `/api/map/routes`, `/data/**` |
 | Sidebar lists and trail stats | Shown | Rendered into the saved page |
-| Elevation chart | For trails viewed online before | Service worker: `/api/map/elevation/**`, `/data/elevation/**` |
+| Elevation chart | Every curated trail's | Service worker: `/api/map/elevation/**`, `/data/elevation/**`, all saved in the background after launch |
 | GPS, compass, ride recording, ride history | Work | The device, the app's ride files and IndexedDB; nothing to fetch |
-| Ride elevation correction | Only for terrain tiles fetched before | `/terrain/**`, saved like any public file; a miss keeps the GPS altitude |
+| Ride elevation correction | Only for terrain tiles fetched before | Its code is saved after launch; `/terrain/**` tiles are saved like any public file once used; a miss keeps the GPS altitude |
 | Basemap | Usually blank | Never cached by us (below) |
 | Nationwide OSM trails, bike share, search | No | Other origins; never cached |
 
-The rider sees a banner ("You're offline. Trails and routes saved 3 days
-ago.") while the browser reports no network (`OfflineBanner`). The age is
-`CityContent.readAtMs`, the time the server read the content the page shows.
-In a page the worker saved, that is the time of the last online launch.
+The rider sees a banner (`OfflineBanner`):
+
+- "You're offline. Trails and routes saved 3 days ago." while the browser
+  reports no network.
+- "Weak signal. Trails and routes saved 3 days ago." while the browser
+  reports a network but the map's trails or routes came from saved copies:
+  the request failed or stalled (one bar, a captive portal), which
+  `navigator.onLine` cannot see. The page learns it from the worker's
+  `X-Bikemap-Saved-At` header (`noteContentResponse` in
+  `src/utils/offline-copies.ts`), and the banner goes once fresh data arrives.
+  For up to an hour after a fetch, the browser's own HTTP cache may answer
+  first (`/api/map/trails` and `/api/map/routes` send
+  `max-age=60, stale-while-revalidate=3600`): the map then has its data
+  without any banner.
+
+The age is the older of `CityContent.readAtMs` (when the server read the
+content the page shows; in a page the worker saved, the last online launch)
+and the saved copies the map drew.
+
+## Staying current
+
+- **Regaining signal or returning to the app** fetches the trails and routes
+  again when the map shows saved copies or has been open for half an hour
+  (`shouldRefreshMapContent`), and swaps them into the map's sources in
+  place (`refreshMapContent`): camera, selection and layers stay. The sidebar
+  lists and stats come with the page, so they update on the next launch.
+- **Every trail's elevation chart is saved in the background** once the map
+  is up (`saveOfflineCopies` posts `bikemap:save-profiles`; the worker
+  fetches four at a time, tries the database's profile and then the file,
+  and skips any saved in the last week). About 5 MB a city on the first
+  launch. Skipped offline and when the browser asks to save data. The same
+  step loads the ride elevation-correction code, which otherwise only loads
+  when a ride ends.
 
 ## Why the basemap is blank
 
@@ -70,7 +99,7 @@ host except local development hosts. Its rules, all tested in
   `/sw.js`, pages other than the two above.
 - **Age limit**: a saved page or data older than 30 days is deleted instead
   of served. Past that, an offline launch gets the app's offline screen.
-- **Size limits**: 10 pages, 40 data files, 300 profiles, 400 build and
+- **Size limits**: 10 pages, 40 data files, 600 profiles, 400 build and
   public files. The entries refreshed longest ago go first.
 - Every saved response carries `X-Bikemap-Saved-At` (epoch ms).
 
@@ -79,7 +108,10 @@ worker existed, so none of its requests went through it. Once the worker
 takes control (`clients.claim()`), `register-sw.js` posts
 `bikemap:save-urls` with the page URL and every same-origin resource in
 `performance.getEntriesByType('resource')`. The worker fetches and saves the
-ones its rules cover, plus `/`. One online launch is therefore enough.
+ones its rules cover, plus `/`. A request already in flight at the takeover
+(the map library chunk) bypassed the worker and only appears in that list
+when it finishes, so for a minute `register-sw.js` also forwards resources
+that started before the takeover. One online launch is therefore enough.
 
 **Never pinning an old build.**
 

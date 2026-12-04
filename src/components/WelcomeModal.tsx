@@ -103,7 +103,8 @@ export function WelcomeModal() {
   return (
     <div
       className={cn(
-        'fixed inset-0 z-3000 flex items-center justify-center bg-black/60 backdrop-blur-xs px-5 py-10',
+        // --safe-top applies in a browser too, so the app alone adds it here.
+        'fixed inset-0 z-3000 flex items-center justify-center bg-black/60 backdrop-blur-xs pt-10 pr-[calc(1.25rem+var(--safe-right))] pb-[calc(2.5rem+var(--safe-bottom))] pl-[calc(1.25rem+var(--safe-left))] [[data-edge-to-edge]_&]:pt-[calc(2.5rem+var(--safe-top))]',
         exiting ? 'animate-welcome-fade-out' : 'animate-welcome-fade-in',
       )}
     >

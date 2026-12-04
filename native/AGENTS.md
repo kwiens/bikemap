@@ -100,6 +100,16 @@ Android SDK). Native builds happen on EAS; see README "Building".
 - **`onLoadStart` does not mean "new page".** On Android it fires for every
   `history.pushState`. Use the document-start message
   (`src/bridge/document-start.ts`).
+- **The engine minimums follow the site's browser targets.**
+  `src/webview-engine-floor.json` (read by `src/webview-engine.ts`) mirrors
+  the web app's build targets (Next's default, Chrome 111 / Safari 16.4);
+  `src/config/native-webview-engine.test.ts` at the root fails when they
+  drift. It is JSON so that test can read it without compiling the app,
+  whose tsconfig extends Expo's. On Android the WebView's own version
+  decides, never the Android version: it updates through the Play Store
+  independently of the OS. On Android 7–9 that WebView is Chrome itself
+  (when installed and enabled), so the screen sends those riders to Chrome,
+  not Android System WebView.
 - **Nothing here has run on a device** unless README "First time on a
   device" has been worked through. Say what was and was not verified.
 - **Keep `limitsNavigationsToAppBoundDomains` and `WKAppBoundDomains`
@@ -127,7 +137,8 @@ Android SDK). Native builds happen on EAS; see README "Building".
   crash recovery.
 - **The location task is defined at module scope** and imported first from
   `index.ts`: TaskManager delivers only to tasks defined at load. Keep it
-  to storing fixes: it may run with no WebView at all.
+  to storing fixes and refreshing the lock screen from them: it may run
+  with no WebView at all.
 - **The ride journal is the one authority for a background recording.**
   Only the page's `recording/stop` deletes one; a reload, `pageReloaded()`
   or `dispose()` must not. A launch that finds one open with no task
@@ -135,6 +146,23 @@ Android SDK). Native builds happen on EAS; see README "Building".
   is told about them, and the journal's file writes stay synchronous for the
   same reason. Logic lives in `src/recording/` (pure, tested); Expo calls in
   the adapters.
+- **The lock screen reads the journal, never the page.** Riding time and
+  distance come from `addFix` / `rideProgress` in
+  `../src/platform/ride-totals.ts`, shared with the page; a change to the
+  page's recording rules must keep `useRideRecording.parity.test.ts` (run
+  from the repository root) passing. The location task refreshes the lock screen after storing fixes; that is the
+  one thing it does besides storing. The Android display only rewrites the
+  foreground service's own notification (`modules/ride-notification`) and
+  must never post one of its own. The iOS Live Activity layout is a
+  `'widget'` function run in the extension's runtime: only
+  `@expo/ui/swift-ui` and its props, nothing else from its file. Keep the
+  platform files `lock-screen-display.tsx` / `.ios.tsx`: a `.ts` default
+  would shadow the iOS file in Metro. README "Lock screen while recording".
+- **After an Expo SDK upgrade, check the Android recording notification on
+  a device.** `modules/ride-notification` finds it through expo-location
+  internals that are not API: its channel id (`<app>:<task name>`) and
+  `FLAG_FOREGROUND_SERVICE`. If they change, `update` returns false and the
+  lock screen silently shows the stock text; recording is unaffected.
 - **The app is the store of record for saved rides** once it claims
   `rides`; IndexedDB is the page's mirror. Logic in `src/rides/store.ts`
   (pure, tested), files in `src/adapters/ride-files.ts`. Never delete a

@@ -246,4 +246,63 @@ describe('createRideJournal', () => {
     });
     expect(seqs(reopened.fixesAfter(0))).toEqual([1]);
   });
+
+  describe('progress', () => {
+    // fix() steps 0.001° of longitude per unit: about 91 m at 35° N.
+    const STEP_METERS = 91.1;
+
+    it('counts acknowledged fixes too, across a new process', () => {
+      const { storage, journal } = openJournal();
+      journal.append(
+        [1, 2, 3].map((s) => fix(STARTED_AT + s * 1000, -85.31 + s * 0.001)),
+      );
+      journal.acknowledge('ride-1', 3);
+      journal.append([fix(STARTED_AT + 4000, -85.31 + 0.004)]);
+      const now = STARTED_AT + 10_000;
+      expect(journal.progress(now)?.distanceMeters).toBeCloseTo(
+        3 * STEP_METERS,
+        -1,
+      );
+
+      // Fixes 1–3 are gone from the log; 4 is still there and the stored
+      // totals were written before it arrived.
+      const reopened = createRideJournal(storage);
+      expect(reopened.fixesAfter(0)).toHaveLength(1);
+      expect(reopened.progress(now)).toEqual(journal.progress(now));
+    });
+
+    it('stops the clock while paused', () => {
+      const { journal } = openJournal();
+      journal.pause('ride-1', STARTED_AT + 10_000);
+      expect(journal.progress(STARTED_AT + 50_000)).toMatchObject({
+        status: 'paused',
+        elapsedMs: 10_000,
+      });
+    });
+
+    it('is null with nothing open, or once interrupted', () => {
+      const storage = memoryJournalStorage();
+      const journal = createRideJournal(storage);
+      expect(journal.progress(STARTED_AT)).toBeNull();
+      journal.open('ride-1', STARTED_AT, 'background');
+      journal.interrupt();
+      expect(journal.progress(STARTED_AT)).toBeNull();
+    });
+
+    it('counts again from the stored fixes when the state has no totals', () => {
+      const { storage, journal } = openJournal();
+      journal.append(
+        [1, 2].map((s) => fix(STARTED_AT + s * 1000, -85.31 + s * 0.001)),
+      );
+      const state = JSON.parse(storage.files.state ?? '{}');
+      delete state.totals;
+      storage.files.state = JSON.stringify(state);
+      const reopened = createRideJournal(storage);
+      expect(reopened.snapshot()?.lastSeq).toBe(2);
+      expect(reopened.progress(STARTED_AT + 5000)?.distanceMeters).toBeCloseTo(
+        STEP_METERS,
+        -1,
+      );
+    });
+  });
 });

@@ -187,7 +187,7 @@ export function MapLegendProvider({
   // Function to handle route selection
   const handleRouteSelect = useCallback(
     (routeId: string) => {
-      select({ kind: 'route', routeId });
+      select({ kind: 'route', routeId }, { isRiderChoice: true });
       closeOnMobile();
     },
     [closeOnMobile, select],
@@ -196,7 +196,7 @@ export function MapLegendProvider({
   // Function to handle trail selection
   const handleTrailSelect = useCallback(
     (trailName: string) => {
-      select({ kind: 'trail', trailName });
+      select({ kind: 'trail', trailName }, { isRiderChoice: true });
       closeOnMobile();
     },
     [closeOnMobile, select],
@@ -411,7 +411,13 @@ export function MapLegendProvider({
   // closing it (a sheet snap on a phone) re-renders none of them.
   const sections = useMemo(
     () => (
-      <div className="px-4 pb-4 pt-2">
+      <div
+        className={cn(
+          'px-4 pt-2',
+          // A phone sheet pads its own bottom for the home indicator.
+          isPhone ? 'pb-4' : 'pb-[calc(1rem+var(--safe-bottom))]',
+        )}
+      >
         {visibleSection === 'routes' && (
           <>
             <BikeRoutes
@@ -487,6 +493,7 @@ export function MapLegendProvider({
       handleTrailSelect,
       hasAttractions,
       isEmbed,
+      isPhone,
       selectedRoute,
       selectedTrail,
       showAttractions,
@@ -510,7 +517,7 @@ export function MapLegendProvider({
       {/* Keep the toggle above the sidebar as it slides closed. */}
       <div
         className={cn(
-          'fixed left-4 top-[calc(1rem+env(safe-area-inset-top))]',
+          'fixed left-[calc(1rem+var(--safe-left))] top-[calc(1rem+var(--safe-top))]',
           ridesPanelOpen ? 'z-900' : 'z-960',
         )}
       >
@@ -578,6 +585,6 @@ const MENU_SNAPS: readonly SheetSnap[] = ['peek', 'half', 'full'];
 const phoneHeaderClass = cn('flex items-center px-4 pb-3 pt-1');
 
 const sidebarHeaderClass = cn(
-  'flex items-center py-[17px] px-4 pl-[68px] pb-3 border-b pt-[calc(17px+env(safe-area-inset-top))]',
+  'flex items-center py-[17px] px-4 pl-[68px] pb-3 border-b pt-[calc(17px+var(--safe-top))]',
   SIDEBAR_COLORS.header,
 );

@@ -14,6 +14,11 @@ import type {
   Unsubscribe,
 } from '@/platform/types';
 import {
+  AUTO_PAUSE_FIX_COUNT,
+  AUTO_PAUSE_SPEED_MPS,
+  SEGMENT_GAP_MS,
+} from '@/platform/ride-totals';
+import {
   computeBounds,
   computeDistance,
   computeElevation,
@@ -34,10 +39,13 @@ import {
 
 type NotifyCallback = (message: string) => void;
 
-// If no GPS point arrives for this long, the app was likely backgrounded
-const BACKGROUND_GAP_THRESHOLD_MS = 15_000;
-const AUTO_PAUSE_SPEED = 0.5; // m/s (~1.1 mph)
-const AUTO_PAUSE_COUNT = 3; // consecutive low-speed readings
+// Shared with the Expo app, which folds the same rules into lock-screen
+// time and distance (`addFix` in src/platform/ride-totals.ts).
+// `useRideRecording.parity.test.ts` holds the two to the same numbers.
+// If no GPS point arrives for this long, the app was likely backgrounded.
+const BACKGROUND_GAP_THRESHOLD_MS = SEGMENT_GAP_MS;
+const AUTO_PAUSE_SPEED = AUTO_PAUSE_SPEED_MPS;
+const AUTO_PAUSE_COUNT = AUTO_PAUSE_FIX_COUNT;
 const CHECKPOINT_INTERVAL_MS = 10_000;
 
 async function tryDemCorrection(points: StoredRidePoint[]) {
@@ -74,7 +82,7 @@ export function useRideRecording(
   // native shell the host may record in the background instead; then the
   // ride's points come from its stored fixes and the watch only feeds the
   // marker (see `isHostSourceRef`).
-  const { positions, recording, rides } = usePlatform();
+  const { positions, recording, rides, haptics } = usePlatform();
   const [isRecording, setIsRecording] = useState(false);
   const [isPaused, setIsPaused] = useState(false);
   const [hasRecovery, setHasRecovery] = useState(false);
@@ -423,12 +431,18 @@ export function useRideRecording(
         if (!isFatal) {
           // Signal lost mid-ride: the stream keeps the watch running and the
           // next fix resumes the track, so the ride carries on.
-          if (!isSignalLost) onNotify?.('GPS signal lost — still recording');
+          if (!isSignalLost) {
+            onNotify?.('GPS signal lost — still recording');
+            haptics.play('warning');
+          }
           isSignalLost = true;
           segmentBreakRef.current = true;
           return;
         }
-        // Permission denied or no provider: the ride cannot continue.
+        // Permission denied or no provider: the ride cannot continue. A
+        // rider who was already moving gets the same warning as for a lost
+        // signal; one whose ride never got a fix only sees the message.
+        if (pointsRef.current.length > 0) haptics.play('warning');
         hasFailedDuringSubscribe = true;
         // Keep what was recorded so far: the periodic save may be up to ten
         // seconds behind, and cleanup() would otherwise clear the in-progress
@@ -471,7 +485,7 @@ export function useRideRecording(
     }, CHECKPOINT_INTERVAL_MS);
 
     dispatchMapEvent(MAP_EVENTS.RIDE_RECORDING_START);
-  }, [applyFix, checkpoint, cleanup, onNotify, positions]);
+  }, [applyFix, checkpoint, cleanup, haptics, onNotify, positions]);
 
   /** Reset everything a new ride (or an adopted one) starts from. */
   const resetRideState = useCallback(() => {
@@ -674,6 +688,7 @@ export function useRideRecording(
       preserveProgressRef.current = false;
       cleanup({ rideId: ride.id });
       onNotify?.('Ride saved!');
+      haptics.play('success');
 
       return ride;
     } finally {
@@ -683,6 +698,7 @@ export function useRideRecording(
     isRecording,
     checkpoint,
     cleanup,
+    haptics,
     onNotify,
     releaseGpsWatchAndTimers,
     replayFromHost,

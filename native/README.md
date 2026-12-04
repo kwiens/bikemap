@@ -33,9 +33,13 @@ native/
     ├── links.ts         # Deep links → pages of the site
     ├── network-errors.ts
     ├── bridge/host.ts   # Answers the page's commands; pure, tested
-    ├── recording/       # Background ride recording: journal + controller; pure, tested
+    ├── recording/       # Background ride recording: journal, controller, lock-screen
+    │                    # time and distance; pure, tested
     └── adapters/        # expo-location (incl. the background task), keep-awake,
-                         # compass, share sheet, the journal's files
+                         # compass, share sheet, the journal's files, the lock
+                         # screen (Live Activity on iOS, notification on Android)
+modules/ride-notification/  # Local Expo module (Android): rewrites the recording
+                            # notification's text
 ```
 
 `ios/` and `android/` do not exist in the repository. Expo generates them at
@@ -178,7 +182,9 @@ Background ride recording adds review steps on both stores:
   using" permission only. The "while using" purpose string in
   `app.config.ts` says so and must stay true. App Privacy answers: precise
   location, linked to no identity, used for app functionality. Expect the
-  reviewer to try recording with the screen off.
+  reviewer to try recording with the screen off. Add that a Live Activity
+  shows the ride's time and distance on the lock screen while it records
+  and ends when the rider finishes (see "Lock screen while recording").
 
 ### Shipping a JavaScript-only change
 
@@ -249,15 +255,39 @@ elements by visible text; DOM ids and data attributes are not exposed on iOS.
 6. Saved rides live in the app, not only in the WebView: `src/rides/store.ts`
    answers `rides/*` and the page keeps IndexedDB as a mirror. See "Saved
    rides" below.
+7. The splash screen stays up until the page sends `page/ready`: after
+   Mapbox has drawn the map, or as soon as a page with no map mounts. Not
+   `onLoadEnd`, which fires over the page's grey "Loading map…" placeholder.
+   `SPLASH_TIMEOUT_MS` (8 s) caps it, and an error screen lifts it at once.
+8. Haptics are a capability like the others: the page sends
+   `haptics/play` with why (`selection`, `success`, `warning`) and
+   `src/adapters/haptics.ts` plays it through `expo-haptics`. On Android
+   that is `performHapticFeedback` (follows the system's touch-feedback
+   setting), not the vibrator. `expo-haptics` adds Android's `VIBRATE`
+   permission, a normal one granted at install with no store declaration.
+   In the page, `html[data-native-shell]` marks the app for its
+   touch-only CSS (`src/app/(frontend)/globals.css`).
 
 Decisions worth knowing before changing `MapShell`:
 
-- **On iOS the WebView is drawn edge to edge**, under the status bar and
-  the home indicator. The page declares `viewport-fit=cover` and pads its
-  controls with `env(safe-area-inset-*)`, so they clear the notch while the
-  map fills the screen. **On Android it is inset by the safe areas**:
-  Android WebViews report those insets inconsistently edge to edge, so
-  going full-bleed there needs device testing first.
+- **The WebView is drawn edge to edge on both platforms**, under the status
+  bar, the notch or punch-hole, and the navigation bar or home indicator, as
+  a native map app's map is. A light scrim under the status bar keeps its
+  dark icons legible over any part of the map. The page keeps its controls
+  clear with its `--safe-*` insets, which apply on every side only when
+  `<html data-edge-to-edge>` says it is inside the app; a browser or PWA lays
+  out as before. iOS reports the insets through `env(safe-area-inset-*)`.
+  Android WebView does too, but only from version 136 (fullscreen) and 144
+  (any size), and Play updates WebView on its own schedule, so on Android
+  the app also passes the insets from `useSafeAreaInsets()` as CSS
+  properties (`src/bridge/safe-area.ts`), at document start and on every
+  change, and the page takes the larger. Contract:
+  `../docs/guides/native-shell.md` "Safe areas".
+- **On Android the app makes room for the keyboard.** Android 15 enforces
+  edge-to-edge, which turns `adjustResize` into a no-op, and a WebView older
+  than 139 does not shrink its viewport for the keyboard either. `MapShell`
+  ends the WebView above the keyboard (React Native's `keyboardDidShow`
+  height plus the navigation bar) and reports a bottom inset of 0 meanwhile.
 - **A dead web process is replaced, not reloaded.** Both platforms kill a
   backgrounded WebView's process under memory pressure, leaving a blank
   view. `MapShell` remounts the WebView when the app is next active. The
@@ -362,8 +392,17 @@ Check these first, in a preview build with the page open in `chrome://inspect`
   on Android 15+, where edge-to-edge is enforced.
 - **Android without altitude.** Indoors on Wi-Fi positioning, the elevation
   of a recorded ride does not dip to 0.
-- **Old Android WebViews.** Mapbox GL JS needs WebGL2; a device whose System
-  WebView has not been updated may show an empty map.
+- **Old engines.** The site is built for Chrome 111 and Safari 16.4, below
+  which it can fail to run at all, and React Native installs on iOS 15.1 and
+  Android 7. On the first page load the app reads the engine
+  (`src/webview-engine.ts`: the System WebView's Chromium version from its
+  user agent on Android, the OS version on iOS) and, below the floor, covers
+  the map with an explanation, "Open the Play Store" on Android, and
+  "Continue anyway". Check it on an emulator image with an old WebView (or
+  with the minimum raised temporarily): the screen appears once, the store
+  button opens Android System WebView's listing on Android 10 and later and
+  Chrome's on Android 7–9 (where Chrome is the WebView), and "Continue
+  anyway" leaves the map usable.
 - **Saved rides move into the app.** Install a build without `rides` (or use
   the browser site's data in the same WebView), save a ride, then install
   this build: the ride list shows it, and `Documents/rides` (download the
@@ -376,6 +415,69 @@ Check these first, in a preview build with the page open in `chrome://inspect`
   with it.
 - **Offline.** Nothing about it has run on a device either; see "Checking
   offline" below.
+- **Splash to map.** A cold launch on a normal connection goes from the
+  splash straight to a drawn map: no grey "Loading map…" screen, no white
+  flash. On a slow connection (Network Link Conditioner, or Android's
+  emulated "edge"), the splash lifts at 8 s at the latest. Launched from a
+  link to a page with no map (`bikechatt://about`), it lifts as soon as the
+  page shows. First launch in airplane mode: the "You're offline" screen
+  appears without waiting out the 8 s. In the page console,
+  `document.documentElement.hasAttribute('data-native-shell')` is `true`.
+- **Touch.** Long-press a sidebar button, a trail name, a marker and the map:
+  no text selection, no callout or menu, and on iOS nothing lifts to drag.
+  Double-tap a sidebar button and the map controls quickly: the page never
+  zooms (the map itself still double-tap zooms). Tapping shows no grey
+  highlight. Text still selects inside the search box.
+- **Haptics.** Tap a route and a trail on the map and in the sidebar: one
+  light tap each. Opening the app on a shared trail link plays nothing, nor
+  does a trail detected under you while riding. Finish a ride long enough
+  to save: one success. Mid-ride, lose GPS (walk into a building, or on
+  Android toggle location off and on): one warning per loss, not one per
+  error. With the system haptics switch off (iOS Sounds & Haptics, Android
+  "Touch feedback"), nothing plays and nothing breaks. On Android below 11,
+  where `CONFIRM` and `REJECT` do not exist, success and warning fall back
+  to a short vibration: check it is felt and not harsh.
+
+### Edge to edge
+
+Both platforms draw the WebView edge to edge (see "Decisions" above). On an
+Android emulator (Android 16, WebView 133, gesture and three-button
+navigation, both orientations) everything below has been checked; on
+phones, check it on an iPhone with a notch or Dynamic Island, one with a
+home button, an Android 14 phone (edge to edge by opt-in) and an Android
+15+ one (enforced), and on the newest and oldest System WebView you
+support. Getting it wrong puts the menu and rides buttons where they
+cannot be tapped.
+
+1. **Does the page see the insets?** In the page console (Safari's Web
+   Inspector or `chrome://inspect`):
+
+   ```js
+   const s = getComputedStyle(document.documentElement);
+   ['top', 'right', 'bottom', 'left'].map((side) => s.getPropertyValue(`--safe-${side}`));
+   document.documentElement.getAttribute('style'); // Android: what the app passed
+   ```
+
+   Each `--safe-*` must match the native insets in CSS pixels: portrait,
+   landscape both ways (the camera cutout moves to a side), and back to
+   portrait, without a reload. On Android the app's own values
+   (`--native-safe-area-inset-*`) are there whatever the WebView reports;
+   on a WebView 136 or later `env()` reports the same numbers, and the
+   `--safe-*` values must not be their sum.
+2. **Nothing sits under the system bars.** Menu, rides and compass
+   buttons, the recording bar, the offline banner and toasts are below the
+   status bar and clear of the cutout; the open sidebar's and rides panel's
+   headers start below it; the Mapbox logo and attribution, and the phone
+   elevation pane, are above the home indicator or gesture bar.
+3. **The status bar stays readable.** `StatusBar style="dark"` is fixed in
+   `App.tsx`, over `MapShell`'s light scrim. Check its icons over the map
+   (pale streets and dark forest), the open sidebar header, and the welcome
+   modal's dark backdrop.
+4. **The keyboard.** With the sidebar search focused, the field and the
+   results above the keyboard stay reachable: on Android `MapShell` ends the
+   WebView above the keyboard, and `--safe-bottom` is 0 while it is open.
+5. **No jump.** The splash-to-map handover and a rotation do not shift the
+   controls after the first frame.
 
 ### Checking offline
 
@@ -397,8 +499,9 @@ launch. If `navigator.serviceWorker` is `undefined`, `WKAppBoundDomains` or
    grey offline background (or leftover basemap tiles), the curated trails
    and routes, and the banner "You're offline. Trails and routes saved N
    minutes ago." The sidebar lists the trails with their stats.
-4. **Charts.** Select the trail whose chart you opened in step 2: the chart
-   draws. Select one you never opened: no chart, and nothing breaks.
+4. **Charts.** Select the trail whose chart you opened in step 2, then one
+   you never opened: both charts draw (every chart is saved in the
+   background after the first launch; give it a minute on a slow link).
 5. **Deep link.** With airplane mode still on, open a `bikechatt://` link to
    a trail (`xcrun simctl openurl` / `adb shell am start -d`, or a note with
    the link): the app opens on that trail.
@@ -416,6 +519,13 @@ launch. If `navigator.serviceWorker` is `undefined`, `WKAppBoundDomains` or
 10. **Lost signal mid-session.** With the map open online, turn airplane mode
     on: the banner shows with an age of "just now", and selecting trails
     keeps working.
+11. **Weak signal.** Online, connect to a network with no internet (a phone
+    hotspot whose own data is off, or a captive portal) and reopen the app:
+    after a few seconds the map draws from saved copies and the banner reads
+    "Weak signal. Trails and routes saved …".
+12. **Signal returns.** Open the app in airplane mode, then turn airplane
+    mode off without closing it: the banner goes within a few seconds, and a
+    trail edited in the admin meanwhile shows its new line.
 
 ### Checking background recording
 
@@ -483,6 +593,121 @@ Android only:
 - Android 14+: the foreground service starts from the foreground without a
   `ForegroundServiceStartNotAllowedException` in `adb logcat`.
 
+## Lock screen while recording
+
+While a ride records in the background, the lock screen shows its riding
+time and distance, as Strava and Garmin do. The numbers come from the host's
+ride journal, not the page, so they stay right while the WebView is asleep
+or gone.
+
+**Recommendation: ship both.** Android is a small, local change to a
+notification the app already shows. iOS needs an extension target, but
+Expo's own `expo-widgets` builds it under CNG with no Swift of ours, so
+the only new costs are review prose and one device check. Both are
+implemented; neither has run on a device yet (see "Checking the lock
+screen").
+
+### What each platform shows
+
+| | Android | iOS |
+|---|---|---|
+| Where | The "Recording your ride" foreground-service notification, on the lock screen and in the shade | A Live Activity: lock-screen banner, Dynamic Island (compact, minimal, expanded) |
+| Moving | Title "Recording your ride", the distance ("4.2 mi"), and a running clock in the header | "Recording", a running timer, the distance |
+| Auto-paused (stopped 3 s) | "Ride auto-paused", distance · frozen time | "Auto-paused", frozen time, distance |
+| Paused | "Ride paused", distance · time, "Open Bike Chatt to resume or finish." | "Paused", frozen time, distance |
+| Ride finished | The notification goes with the service | The activity ends at once |
+
+The clock is never pushed every second. Android's notification chronometer
+and SwiftUI's `Text(timerInterval:)` tick on their own from a start time, so
+the app updates only when a pause starts or ends (at once) or the distance
+changes (at most every 15 s), plus a 5-minute heartbeat
+(`src/recording/lock-screen.ts`). When there is nothing to draw on (the
+rider dismissed the notification, or iOS will not start an activity from the
+background) it tries again every 5 s, not on every fix.
+
+### How it is built
+
+- **Totals.** `addFix` in `../src/platform/ride-totals.ts` folds each
+  stored fix into a small `RideTotals` (distance, auto-pause time, the last
+  point) with the page's rules: the 30 m accuracy limit, a new segment after
+  a 15 s gap, auto-pause after three fixes under 0.5 m/s, and manual pauses
+  from the journal. It lives in `src/platform/` because that is the web-app
+  directory EAS uploads with the app; the page's `useRideRecording` takes
+  its constants and distance formula from it, and
+  `../src/hooks/useRideRecording.parity.test.ts` runs one ride through both
+  and fails if their distance or riding time differ. The journal keeps the totals in its state file, written whenever the state
+  is (every acknowledgement), and on load folds in the fixes stored since,
+  so acknowledged fixes can still be dropped and a JavaScript reload loses
+  nothing.
+- **Refresh.** The location task calls `lockScreen.refresh()` after storing
+  each delivery, which is what keeps it current with the WebView asleep
+  (React Native's timers pause in the background on Android; the task does
+  not). The recording controller also refreshes on start, pause and resume,
+  and clears on stop and when a launch finds no live recording, which takes
+  down a Live Activity left by a killed app.
+- **Android** (`src/adapters/lock-screen-display.tsx`,
+  `modules/ride-notification/`). expo-location cannot change its own
+  notification: calling `startLocationUpdatesAsync` again restarts the
+  location request and is refused from the background. The local module
+  finds the service's notification by its channel (`<app>:<task name>`),
+  rebuilds it with `Notification.Builder.recoverBuilder` (icon, tap action
+  and flags kept) and reposts it under the same id, which is Android's
+  documented way to update a foreground service's notification. It touches
+  nothing when the service is not running, so it cannot leave a stray
+  notification.
+- **iOS** (`src/adapters/lock-screen-display.ios.tsx`). `expo-widgets`
+  (58.0.31, first-party, stable since SDK 56) with `@expo/ui` (58.1.0). The
+  layout is a JSX function marked `'widget'`, which babel-preset-expo turns
+  into a string the extension runs in its own JavaScript runtime and draws
+  with SwiftUI; it may use only `@expo/ui/swift-ui` components and its
+  props. Its Android half (Jetpack Compose, Glance) is excluded from the
+  Android build in `package.json` `expo.autolinking`.
+
+### What it costs
+
+| | Android | iOS |
+|---|---|---|
+| New native code | ~40 lines of Kotlin in a local module, autolinked | None of ours. `expo-widgets`' plugin generates an `ExpoWidgetsTarget` widget extension (bundle id `<app>.ExpoWidgetsTarget`), an App Group `group.<app>` on the app and the extension, and `NSSupportsLiveActivities` |
+| New dependencies | None | `expo-widgets`, `@expo/ui` (iOS only) |
+| Bundle | Unchanged | About 120 more JavaScript modules, the widget extension |
+| Builds and signing | A new build (native code) | A new build. The first EAS build of each bundle id creates the extension's identifier, App Group and provisioning profile; EAS learns about the extension from `extra.eas.build.experimental.ios.appExtensions`, which the plugin writes. Expo still calls CNG app extensions "experimental". Log in to the Apple account when `eas build` asks, so it can register them |
+| Minimum OS | Android 7 (API 24), already the floor | Live Activities need iOS 16.1; the extension's deployment target is 16.4, the app's own floor |
+| Store review | Nothing new: the location foreground-service declaration already covers this notification | Mention the Live Activity in the review notes with the background-location justification. The App Store Review Guidelines say nothing specific about Live Activities |
+| Update limits | Android drops notification updates past a few per second; this sends one every 15 s at most | Apple publishes no cap on updates the app makes itself (the documented budget is for push updates, unused here). An activity lasts at most 8 h in the Dynamic Island and 12 h on the lock screen, so a longer ride loses it; recording is unaffected. Content is capped at 4 KB; these props are about 150 bytes |
+| Rider can turn it off | Hide the notification channel (the ride still records) | Settings › the app › Live Activities. Then nothing shows and nothing breaks |
+
+Not taken: push updates (`enablePushNotifications`, a server and APNs
+keys, for nothing the app cannot do itself) and `frequentUpdates`, which only
+raises the push budget.
+
+### Checking the lock screen
+
+On a development or preview build, as part of "Checking background
+recording":
+
+1. Record, lock the phone: the time runs and the distance grows within 15 s
+   of moving. Android shows them in the notification, iOS in a Live
+   Activity (and the Dynamic Island on a phone that has one).
+2. Stop for 5 s: "auto-paused" and the clock stops; ride on: it runs again
+   from the same time. Pause and resume in the app: the same, at once.
+3. Unlock and open the app: its time and distance match the lock screen's
+   (to the second and to 0.1 mi).
+4. Finish: the notification or activity is gone within seconds.
+5. iOS: swipe the app away mid-ride; the activity stays (iOS keeps it),
+   and within 15 minutes its clock stops and it reads "Not updating" (no
+   update arrived before its stale date). Open the app: it is gone, and the
+   ride is offered for recovery.
+6. iOS: turn Live Activities off for the app, record: nothing on the lock
+   screen, the ride records normally.
+7. Android 13+ with notifications refused: no notification (as before),
+   recording unaffected, and no `RideNotification` exception in
+   `adb logcat`.
+
+What could go wrong on a device and is not covered by tests: whether
+iOS accepts local updates from an app kept running only by background
+location (Apple documents that it does; developer reports are mixed), and
+whether OEM Android skins redraw the reposted notification's chronometer.
+
 ## Native map: the plan
 
 The direction is native Mapbox tooling where it pays, and our own tile server
@@ -520,7 +745,9 @@ style, and no Mapbox-only style features (Standard, imports, slots).
   The moves into place are not fsynced, and power loss right after a write
   on either platform is unverified.
 - **Background recording on a device.** Built and unit-tested, never run on
-  a phone: see "Checking background recording". It also needs the store
+  a phone: see "Checking background recording" and "Checking the lock
+  screen". The iOS widget extension has been generated by `expo prebuild`
+  but never compiled or signed: the first EAS iOS build is its first test. It also needs the store
   declarations under "TestFlight and the stores" before a production build.
   A ride ends if the OS kills the app (no "Always", by decision); what was
   recorded until then comes back as crash recovery.

@@ -293,7 +293,7 @@ export function RidesPanel() {
       {/* Toggle button */}
       <div
         className={cn(
-          'fixed right-4 top-[calc(1.25rem+env(safe-area-inset-top))]',
+          'fixed right-[calc(1rem+var(--safe-right))] top-[calc(1.25rem+var(--safe-top))]',
           sidebarOpen ? 'z-900' : 'z-960',
           isRecording && !isOpen && 'animate-recording-pulse rounded-full',
         )}
@@ -319,7 +319,7 @@ export function RidesPanel() {
 
       {/* Floating recording HUD — visible when recording with panel closed */}
       {isRecording && !isOpen && (
-        <div className="fixed top-[calc(22px+env(safe-area-inset-top))] left-1/2 -translate-x-1/2 z-800 bg-white rounded-xl shadow-lg h-10 px-3 flex items-center gap-2.5 text-sm max-md:top-[calc(76px+env(safe-area-inset-top))] max-md:left-2 max-md:right-2 max-md:translate-x-0">
+        <div className="fixed top-[calc(22px+var(--safe-top))] left-1/2 -translate-x-1/2 z-800 bg-white rounded-xl shadow-lg h-10 px-3 flex items-center gap-2.5 text-sm max-md:top-[calc(76px+var(--safe-top))] max-md:left-[calc(0.5rem+var(--safe-left))] max-md:right-[calc(0.5rem+var(--safe-right))] max-md:translate-x-0">
           <PulseDot />
           <span className="font-bold tabular-nums text-gray-700">
             {formatElapsed(elapsedTime)}
@@ -383,12 +383,12 @@ export function RidesPanel() {
           ref={panelRef}
           inert={!isOpen}
           className={cn(
-            'fixed top-0 right-0 h-full w-[280px] bg-white shadow-[-2px_0_5px_rgba(0,0,0,0.1)] z-950 overflow-hidden transition-transform duration-300 ease-in-out flex flex-col',
-            'max-md:w-full max-md:max-w-[320px]',
+            'fixed top-0 right-0 h-full w-[calc(280px+var(--safe-right))] pr-[var(--safe-right)] bg-white shadow-[-2px_0_5px_rgba(0,0,0,0.1)] z-950 overflow-hidden transition-transform duration-300 ease-in-out flex flex-col',
+            'max-md:w-full max-md:max-w-[calc(320px+var(--safe-right))]',
             isOpen ? 'translate-x-0' : 'translate-x-full pointer-events-none',
           )}
         >
-          <div className="px-4 pb-2 border-b border-gray-200 pt-[calc(1rem+env(safe-area-inset-top))]">
+          <div className="px-4 pb-2 border-b border-gray-200 pt-[calc(1rem+var(--safe-top))]">
             {title}
           </div>
 
@@ -397,7 +397,9 @@ export function RidesPanel() {
           </div>
 
           {/* Recording controls */}
-          <div className="px-4 py-3 border-t border-gray-200">{controls}</div>
+          <div className="px-4 pt-3 pb-[calc(0.75rem+var(--safe-bottom))] border-t border-gray-200">
+            {controls}
+          </div>
         </div>
       )}
     </>

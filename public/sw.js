@@ -51,11 +51,22 @@ const CACHE_LIMITS = {
   [PAGE_CACHE]: 10,
   [ASSET_CACHE]: 400,
   [DATA_CACHE]: 40,
-  [PROFILE_CACHE]: 300,
+  // Every trail in a city, from both the database and the static files.
+  [PROFILE_CACHE]: 600,
 };
 
 /** The most URLs one `bikemap:save-urls` message may ask for. */
 const MAX_SAVE_URLS = 300;
+
+/**
+ * Background saving of every trail's elevation profile
+ * (`bikemap:save-profiles`): at most this many trails per message, this
+ * many requests at a time, and a profile saved more recently than this is
+ * not fetched again.
+ */
+const MAX_SAVE_PROFILES = 600;
+const PROFILE_SAVE_CONCURRENCY = 4;
+const PROFILE_REFRESH_MS = 7 * 24 * 60 * 60 * 1000;
 
 const NETWORK_FIRST = 'network-first';
 const CACHE_FIRST = 'cache-first';
@@ -92,12 +103,21 @@ self.addEventListener('fetch', (event) => {
 // enough to open offline next time.
 self.addEventListener('message', (event) => {
   const message = event.data;
-  if (message?.type !== 'bikemap:save-urls' || !Array.isArray(message.urls)) {
-    return;
+  if (message?.type === 'bikemap:save-urls' && Array.isArray(message.urls)) {
+    event.waitUntil(
+      saveUrls(message.page, message.urls.slice(0, MAX_SAVE_URLS)),
+    );
   }
-  event.waitUntil(
-    saveUrls(message.page, message.urls.slice(0, MAX_SAVE_URLS)),
-  );
+  // Every trail's elevation chart, so a chart the rider never opened online
+  // still draws offline (src/utils/offline-copies.ts).
+  if (
+    message?.type === 'bikemap:save-profiles' &&
+    Array.isArray(message.profiles)
+  ) {
+    event.waitUntil(
+      saveProfiles(message.profiles.slice(0, MAX_SAVE_PROFILES)),
+    );
+  }
 });
 
 /**
@@ -295,7 +315,10 @@ async function saveUrls(page, urls) {
     ...pages.map((url) => ({ url, mode: 'navigate' })),
     ...urls
       .filter((url) => typeof url === 'string')
-      .map((url) => ({ url, mode: 'no-cors' })),
+      .map((url) => ({
+        url: new URL(url, self.location.origin).href,
+        mode: 'no-cors',
+      })),
   ];
   const seen = new Set();
   await Promise.all(
@@ -317,6 +340,56 @@ async function saveUrls(page, urls) {
       }
     }),
   );
+}
+
+/**
+ * Saves each `{ database, file }` profile pair the way the chart loads it:
+ * the database's profile, or the checked-in file when the database has none.
+ * Stops at the first network failure: the device has gone offline.
+ */
+async function saveProfiles(pairs) {
+  const queue = pairs.filter(
+    (pair) =>
+      typeof pair?.database === 'string' && typeof pair?.file === 'string',
+  );
+  let isOffline = false;
+  const worker = async () => {
+    while (queue.length > 0 && !isOffline) {
+      const pair = queue.shift();
+      try {
+        await saveProfile(pair);
+      } catch {
+        isOffline = true;
+      }
+    }
+  };
+  await Promise.all(
+    Array.from({ length: PROFILE_SAVE_CONCURRENCY }, worker),
+  );
+}
+
+async function saveProfile({ database, file }) {
+  for (const path of [database, file]) {
+    // The page sends paths; a rule needs an absolute URL.
+    const url = new URL(path, self.location.origin).href;
+    const rule = ruleFor({ url, method: 'GET', mode: 'cors', headers: new Headers() });
+    // Only profile URLs: the message cannot fill any other cache.
+    if (rule?.cache !== PROFILE_CACHE) return;
+    if (await isSavedSince(rule, Date.now() - PROFILE_REFRESH_MS)) return;
+    const response = await fetch(url, { credentials: 'same-origin' });
+    if (isSavable(response)) {
+      await save(rule, response);
+      return;
+    }
+    // A 404 from the database means "no stored profile": try the file.
+  }
+}
+
+/** Whether the rule's saved copy was saved at or after `sinceMs`. */
+async function isSavedSince(rule, sinceMs) {
+  const cache = await caches.open(rule.cache);
+  const response = await cache.match(rule.key, { ignoreVary: true });
+  return Number(response?.headers.get(SAVED_AT_HEADER)) >= sinceMs;
 }
 
 function delay(ms) {

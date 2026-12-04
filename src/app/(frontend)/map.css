@@ -1,26 +1,41 @@
 /* Shift Mapbox zoom/compass controls down to align with toggle buttons */
 .mapboxgl-ctrl-top-right {
-  top: calc(68px + env(safe-area-inset-top)) !important;
-  right: 12px !important;
+  top: calc(68px + var(--safe-top)) !important;
+  right: calc(12px + var(--safe-right)) !important;
   z-index: 900 !important;
   transition: top 0.2s ease;
+}
+
+/* The logo and attribution stay above the navigation bar or home indicator
+   inside the app; the --safe-* insets are 0 in a browser. */
+.mapboxgl-ctrl-bottom-left {
+  bottom: var(--safe-bottom);
+  left: var(--safe-left);
+}
+
+.mapboxgl-ctrl-bottom-right {
+  bottom: var(--safe-bottom);
+  right: var(--safe-right);
 }
 
 /* On mobile, push controls below the recording HUD */
 @media (max-width: 767px) {
   .recording-active .mapboxgl-ctrl-top-right {
-    top: calc(128px + env(safe-area-inset-top)) !important;
+    top: calc(128px + var(--safe-top)) !important;
   }
 }
 
 /* On a phone the bottom sheets cover the bottom of the map. The logo and
    attribution ride above whichever one is resting there (--sheet-inset is
    set by src/utils/sheet-inset.ts once per settle), moved with a transform
-   so the compositor animates them alongside the sheet. */
+   so the compositor animates them alongside the sheet. The inset already
+   counts the bottom safe area the controls sit above. */
 @media (max-width: 767px) {
   .mapboxgl-ctrl-bottom-left,
   .mapboxgl-ctrl-bottom-right {
-    transform: translateY(calc(-1 * var(--sheet-inset, 0px)));
+    transform: translateY(
+      calc(-1 * max(0px, var(--sheet-inset, 0px) - var(--safe-bottom)))
+    );
     transition: transform 0.3s ease-out;
   }
 }
