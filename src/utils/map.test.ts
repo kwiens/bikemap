@@ -13,6 +13,7 @@ import {
   initMtnBikeColors,
   hideStrayStyleLayers,
   removeStrayTrailDataFromStyle,
+  removeOverdrawnBasemapImports,
   loadOptimizedMapStyle,
   offlineMapStyle,
   waitForMapLoad,
@@ -1371,6 +1372,83 @@ describe('optimized Studio trail cleanup', () => {
     } finally {
       global.fetch = previousFetch;
     }
+  });
+});
+
+describe('removeOverdrawnBasemapImports', () => {
+  const standardImport = {
+    id: 'basemap',
+    url: 'mapbox://styles/mapbox/standard',
+  };
+
+  it('drops an imported basemap that the style paints over', () => {
+    const style = {
+      version: 8,
+      imports: [standardImport],
+      sources: {},
+      layers: [
+        { id: 'land', type: 'background' },
+        { id: 'road', type: 'line', source: 'composite' },
+      ],
+    } as unknown as mapboxgl.StyleSpecification;
+
+    const result = removeOverdrawnBasemapImports(style);
+
+    expect(result.imports).toBeUndefined();
+    expect(result.layers).toBe(style.layers);
+    expect(style.imports).toHaveLength(1);
+  });
+
+  it('keeps the import of a style that has no basemap of its own', () => {
+    const style = {
+      version: 8,
+      imports: [standardImport],
+      sources: {},
+      layers: [{ id: 'trails', type: 'line', source: 'trails' }],
+    } as unknown as mapboxgl.StyleSpecification;
+
+    expect(removeOverdrawnBasemapImports(style)).toBe(style);
+  });
+
+  it('keeps an import that is not the Standard basemap', () => {
+    const overlay = {
+      id: 'trail-overlay',
+      url: 'mapbox://styles/example/trail-overlay',
+    };
+    const style = {
+      version: 8,
+      imports: [standardImport, overlay],
+      sources: {},
+      layers: [{ id: 'land', type: 'background' }],
+    } as unknown as mapboxgl.StyleSpecification;
+
+    expect(removeOverdrawnBasemapImports(style).imports).toEqual([overlay]);
+  });
+
+  it('recognises Standard variants by URL, whatever the import is called', () => {
+    for (const url of [
+      'mapbox://styles/mapbox/standard',
+      'mapbox://styles/mapbox/standard-satellite',
+      'mapbox://styles/mapbox/standard?optimize=true',
+    ]) {
+      const style = {
+        version: 8,
+        imports: [{ id: 'base', url }],
+        sources: {},
+        layers: [{ id: 'land', type: 'background' }],
+      } as unknown as mapboxgl.StyleSpecification;
+      expect(removeOverdrawnBasemapImports(style).imports, url).toBeUndefined();
+    }
+  });
+
+  it('leaves a style without imports alone', () => {
+    const style = {
+      version: 8,
+      sources: {},
+      layers: [{ id: 'land', type: 'background' }],
+    } as unknown as mapboxgl.StyleSpecification;
+
+    expect(removeOverdrawnBasemapImports(style)).toBe(style);
   });
 });
 

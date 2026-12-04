@@ -793,6 +793,45 @@ iOS accepts local updates from an app kept running only by background
 location (Apple documents that it does; developer reports are mixed), and
 whether OEM Android skins redraw the reposted notification's chronometer.
 
+## Measuring frame rate
+
+`scripts/perf/` measures how smoothly the map and UI animate inside the app's
+WebView, on an Android emulator or a phone with USB debugging. It drives the
+page over Chrome DevTools with the browser's own synthetic touch gestures
+(one-finger pans, two-finger pinches), a camera flight and the sidebar, and
+records every animation frame, long main-thread tasks, and Android's own
+frame statistics (`dumpsys gfxinfo`).
+
+```bash
+# A development or preview build showing the map, then:
+node scripts/perf/measure.mjs --serial emulator-5554 --port 9333 \
+  --throttle 4 --runs 5 --scenarios pan,pinch,fly,sidebar --out before.json
+node scripts/perf/compare.mjs before.json after.json
+```
+
+- **Measure a production build of the site.** Point a development build at
+  `next build && next start` (`BIKEMAP_SITE_URL=http://localhost:3100` for
+  Metro, plus `adb reverse tcp:3100 tcp:3100`). Development mode is several
+  times slower and would mislead.
+- **Throttle the CPU.** An emulator borrows the desktop's CPU and holds 60 fps
+  at full speed; `--throttle 4` (Chrome's mid-range phone) and `6` (low end)
+  are where the map stops keeping up. GPU cost is not throttled: confirm on a
+  phone.
+- **Interleave comparisons.** Background load on the machine moves results by
+  25% or more between back-to-back batches. Alternate short rounds of each
+  variant and pool them with `pool.mjs`. `--setup '<js>'` applies a change in
+  the live page (a style tweak, a layer removed), so an idea can be measured
+  before it is written.
+- **`--profile <prefix>`** records a CPU profile of each scenario (open the
+  `.cpuprofile` in Chrome DevTools) and prints the functions with the most
+  self time.
+- Pass `--serial` and `--port` every time: with several emulators running, a
+  default would drive someone else's app.
+- Runs start from the map's centre when the harness connects (the city's
+  default view right after the app opens) at zoom 14, and the harness leaves
+  the map there when it finishes. `--center lng,lat` pins another spot.
+  Compare results only between runs that started from the same place.
+
 ## Native map: the plan
 
 The direction is native Mapbox tooling where it pays, and our own tile server
