@@ -89,6 +89,19 @@ describe('shouldRefreshMapContent', () => {
     expect(shouldRefreshMapContent({ ...base, nowMs: 30 * 60_000 })).toBe(true);
   });
 
+  it('asks again for routes the launch could not load', () => {
+    expect(shouldRefreshMapContent({ ...base, isMissingRoutes: true })).toBe(
+      true,
+    );
+    expect(
+      shouldRefreshMapContent({
+        ...base,
+        isMissingRoutes: true,
+        isOnline: false,
+      }),
+    ).toBe(false);
+  });
+
   it('never refreshes offline or in the background', () => {
     const stale = { ...base, isShowingSavedCopies: true };
     expect(shouldRefreshMapContent({ ...stale, isOnline: false })).toBe(false);

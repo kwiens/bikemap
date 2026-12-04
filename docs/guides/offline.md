@@ -41,9 +41,11 @@ and the saved copies the map drew.
 ## Staying current
 
 - **Regaining signal or returning to the app** fetches the trails and routes
-  again when the map shows saved copies or has been open for half an hour
+  again when the map shows saved copies, has no routes (the launch's route
+  request failed with no saved copy) or has been open for half an hour
   (`shouldRefreshMapContent`), and swaps them into the map's sources in
-  place (`refreshMapContent`): camera, selection and layers stay. The sidebar
+  place (`refreshMapContent`): camera, selection and layers stay. A first
+  route answer creates the route source and layers. The sidebar
   lists and stats come with the page, so they update on the next launch.
 - **Every trail's elevation chart is saved in the background** once the map
   is up (`saveOfflineCopies` posts `bikemap:save-profiles`; the worker
@@ -66,6 +68,25 @@ because tiles fail. If the browser still has a fresh copy of the style and
 some tiles in its own HTTP cache, or Mapbox GL JS has tiles in its own cache,
 those draw. That is the browser and the SDK honouring Mapbox's own cache
 headers, not us.
+
+**Getting the basemap back.** Neither the offline style nor a failed
+launch ("Map unavailable") fixes itself, and `navigator.onLine` can stay
+true through the whole outage, so no `online` event need fire. While the
+map is in either state, `Map.tsx` tries again on `online`, on returning to
+the app, and on a timer that backs off from 5 s to 5 min
+(`basemapRecoveryStep` in `src/utils/basemap-recovery.ts`). Each attempt
+makes the launch's own `loadOptimizedMapStyle` request. A request that
+fails while the browser reports a network changes nothing until the next
+attempt; otherwise:
+
+- A failed launch builds the map again with it. Offline that is the
+  offline style, so the city's layers draw on grey instead of the error.
+- A map on the offline style swaps the basemap in (`restoreMapStyle`, a
+  full `setStyle` rebuild) and adds the app's sources, layers and the
+  current selection again, the same steps as the first load. A basemap
+  that errors or does not load within 20 s goes back to the offline style
+  for the next attempt. Camera, markers and the rider's dot stay; a live
+  ride's track reappears within a few GPS fixes.
 
 An offline basemap belongs with the move to MapLibre and self-hosted tiles
 (`native/README.md`, "Native map: the plan"). The plan for it is
@@ -160,7 +181,8 @@ that started before the takeover. One online launch is therefore enough.
 ## Checking it
 
 - Unit: `pnpm test:run tests/service-worker.test.ts`, plus `OfflineBanner`,
-  `format`, the `offline basemap` cases in `src/utils/map.test.ts`, and
+  `format`, `basemap-recovery`, the `offline basemap` and
+  `refreshMapContent` cases in `src/utils/map.test.ts`, and
   `native/src/network-errors.test.ts`.
 - Browser: `pnpm build && pnpm start`, then open the site by a host
   `register-sw.js` does not skip (a production or preview URL), load the

@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState, memo, useCallback, useMemo } from 'react';
 import dynamic from 'next/dynamic';
 import mapboxgl from 'mapbox-gl';
+import type { FeatureCollection } from 'geojson';
 import { MapLegendProvider } from '@/components/MapLegend';
 import {
   useMapSelectionStore,
@@ -64,7 +65,10 @@ import {
   ensureInlineRoutes,
   routeLabelLayerId,
   loadOptimizedMapStyle,
+  isOfflineMapStyle,
+  isShowingOfflineStyle,
   refreshMapContent,
+  restoreMapStyle,
   waitForMapLoad,
   queryNearbyLineFeatures,
   registerPointerCursor,
@@ -74,6 +78,7 @@ import {
   hideStyleLayers,
   hideStrayStyleLayers,
   BIKE_ROUTE_LAYER_ID,
+  BIKE_ROUTE_SOURCE_ID,
   TRAIL_LAYERS,
   trailNameForOsmId,
   addRideLayer,
@@ -82,9 +87,8 @@ import {
   detectTrailAtPoint,
   toLngLatBounds,
 } from '@/utils/map';
-import { splitRideSegments } from '@/data/ride';
+import { splitRideSegments, type RecordedRide } from '@/data/ride';
 import { activeCityId, mapConfig } from '@/config/map.config';
-import type { BikeRoute } from '@/data/bike-routes';
 import { slugForTrail } from '@/data/mountain-bike-trails';
 import {
   getOldestSavedContentMs,
@@ -106,6 +110,10 @@ import { takeLaunchAction } from '@/utils/launch-action';
 import { isMobileViewport, setSidebarOpen } from '@/hooks/useLayout';
 import { announcePageReady } from '@/platform/native/page-ready';
 import { fetchRouteCollection, runtimeRouteIds } from '@/utils/route-source';
+import {
+  basemapRecoveryStep,
+  basemapRetryDelayMs,
+} from '@/utils/basemap-recovery';
 
 // Ride recording is unreachable in embed mode, and its subtree (history, GPX,
 // ride stats and storage) is a sizeable chunk to make a partner's page
@@ -159,8 +167,6 @@ const MapboxMap = memo(function MapboxMap({
   const mapContainer = useRef<HTMLDivElement>(null);
   const map = useRef<mapboxgl.Map | null>(null);
   const routeArrows = useRef<RouteArrowOverlay | null>(null);
-  // The runtime routes drawn from the route GeoJSON, for refreshing it.
-  const inlineRoutesRef = useRef<BikeRoute[]>([]);
 
   const [recordingActive, setRecordingActive] = useState(false);
   // Set when init throws or the style errors — a token can be present but
@@ -493,12 +499,7 @@ const MapboxMap = memo(function MapboxMap({
             points,
             bounds: [swLng, swLat, neLng, neLat],
           } = selection.ride;
-          addRideLayer(
-            currentMap,
-            splitRideSegments(points).map((segment) =>
-              segment.map(({ lng, lat }) => [lng, lat]),
-            ),
-          );
+          addSelectedRideLayer(currentMap, points);
           bounds = new mapboxgl.LngLatBounds([swLng, swLat], [neLng, neLat]);
           break;
         }
@@ -519,6 +520,38 @@ const MapboxMap = memo(function MapboxMap({
       }
     },
     [bikeRoutes, renderRouteSelection, showToast],
+  );
+
+  // Paints a selection the map already shows into a freshly loaded style,
+  // which has none of it. Unlike renderSelection: no camera move, no toast.
+  const repaintSelection = useCallback(
+    (currentMap: mapboxgl.Map, selection: MapSelection) => {
+      renderRouteSelection(selection);
+      if (selection?.kind !== 'area') {
+        updateMtnBikeOpacity(
+          currentMap,
+          selection?.kind === 'trail' ? selection.trailName : null,
+        );
+      }
+      switch (selection?.kind) {
+        case 'area':
+          highlightMtnBikeArea(
+            currentMap,
+            getMountainBikeTrails(),
+            selection.areaName,
+          );
+          break;
+        case 'osm':
+          highlightOsmTrail(currentMap, selection.lines);
+          break;
+        case 'ride':
+          if (selection.ride && !isRecordingRef.current) {
+            addSelectedRideLayer(currentMap, selection.ride.points);
+          }
+          break;
+      }
+    },
+    [renderRouteSelection],
   );
 
   // Handle layer toggle events
@@ -862,40 +895,11 @@ const MapboxMap = memo(function MapboxMap({
     [attractions],
   );
 
-  // Regaining signal or returning to the app fetches the trails and routes
-  // again when the map shows saved copies or has been open for a while, so
-  // a rider who opened it offline, or left it in the background for a day,
-  // gets current lines without a reload.
-  useEffect(() => {
-    let lastLoadedAtMs = Date.now();
-    const refreshIfStale = () => {
-      const currentMap = map.current;
-      if (!currentMap) return;
-      const nowMs = Date.now();
-      const isStale = shouldRefreshMapContent({
-        isOnline: navigator.onLine,
-        isVisible: document.visibilityState === 'visible',
-        lastLoadedAtMs,
-        nowMs,
-        isShowingSavedCopies: getOldestSavedContentMs() !== null,
-      });
-      if (!isStale) return;
-      lastLoadedAtMs = nowMs;
-      void refreshMapContent(
-        currentMap,
-        bikeRoutesUrl,
-        inlineRoutesRef.current,
-      );
-    };
-    window.addEventListener('online', refreshIfStale);
-    document.addEventListener('visibilitychange', refreshIfStale);
-    return () => {
-      window.removeEventListener('online', refreshIfStale);
-      document.removeEventListener('visibilitychange', refreshIfStale);
-    };
-  }, []);
-
-  // Initialize map on component mount
+  // Initialize map on component mount. The same effect keeps it current:
+  // regaining signal or returning to the app fetches the trails and routes
+  // again when the map shows saved copies, lacks its routes or has been open
+  // for a while, and gets the basemap back when a launch without signal left
+  // the map failed or on the blank offline style (utils/basemap-recovery).
   useEffect(() => {
     if (map.current) {
       return; // already initialized
@@ -911,396 +915,221 @@ const MapboxMap = memo(function MapboxMap({
     let resizeTimer: ReturnType<typeof setTimeout> | null = null;
     let cancelled = false;
     const styleRequestController = new AbortController();
+    // The current map instance finished initializing.
+    let isReady = false;
+    // The last initialization threw; mirrors `mapFailed` for this closure.
+    let hasFailed = false;
+    // A style swap is under way: the map has none of the app's layers and
+    // its style refuses edits until the swap settles.
+    let isRestoringStyle = false;
+    let isRecovering = false;
+    let recoveryAttempt = 0;
+    let recoveryTimer: ReturnType<typeof setTimeout> | null = null;
+    let lastLoadedAtMs = Date.now();
+    // The route answer the map draws, kept to draw it again after a swap.
+    let routeCollection: FeatureCollection | null = null;
+    // What the click handler queries; set whenever the layers are added.
+    let routeLayerIds: string[] = [];
+    let curatedTrailLayerIds: string[] = [];
+    // Mapbox keeps layer listeners across style swaps: register each once.
+    const cursorLayerIds = new Set<string>();
+    let previousSelection: MapSelection = null;
+
+    const configuredInlineRouteIds = runtimeRouteIds(
+      bikeRoutes,
+      inlineBikeRouteIds,
+    );
+    const routesDeclareSources = bikeRoutes.every(
+      (route) => route.geometrySource,
+    );
+    const canPruneStudioRoutes =
+      Boolean(bikeRoutesUrl) &&
+      (routesDeclareSources
+        ? bikeRoutes.every((route) => route.geometrySource !== 'studio')
+        : !inlineBikeRouteIds);
+    // Runtime-owned routes never fall back to same-named Studio layers.
+    // If the database has no usable geometry, that route remains absent.
+    const inlineRouteIds = new Set(configuredInlineRouteIds);
+    const inlineRoutes = bikeRoutes.filter((route) =>
+      inlineRouteIds.has(route.id),
+    );
+    // Casual embeds skip the trail stack and its tile traffic. MTB embeds
+    // attach it because their sidebar and deep links expose trails.
+    const showTrails = !isEmbedRef.current || isMtbEmbed;
 
     const handleCompassButtonClick = () => {
       trackingRef.current.exitCompassMode();
     };
 
-    // Initialize map
-    if (mapContainer.current) {
-      const initializeMap = async () => {
-        try {
-          // Ensure FontAwesome is loaded
-          ensureFontAwesomeLoaded();
+    const registerPointerCursors = (
+      targetMap: mapboxgl.Map,
+      layerIds: readonly string[],
+    ) => {
+      for (const layerId of layerIds) {
+        if (cursorLayerIds.has(layerId)) continue;
+        cursorLayerIds.add(layerId);
+        registerPointerCursor(targetMap, layerId);
+      }
+    };
 
-          // Expose map for console debugging (e.g. querying tileset features)
-          // eslint-disable-next-line @typescript-eslint/no-explicit-any
-          (window as any).__map = null;
-          const configuredInlineRouteIds = runtimeRouteIds(
-            bikeRoutes,
-            inlineBikeRouteIds,
-          );
-          const routesDeclareSources = bikeRoutes.every(
-            (route) => route.geometrySource,
-          );
-          const canPruneStudioRoutes =
-            Boolean(bikeRoutesUrl) &&
-            (routesDeclareSources
-              ? bikeRoutes.every((route) => route.geometrySource !== 'studio')
-              : !inlineBikeRouteIds);
-          const [mapStyle, routeCollection] = await Promise.all([
-            loadOptimizedMapStyle(
-              mapConfig.provider,
-              canPruneStudioRoutes,
-              styleRequestController.signal,
-            ),
-            bikeRoutesUrl && !isMtbEmbed
-              ? fetchRouteCollection(
-                  bikeRoutesUrl,
-                  styleRequestController.signal,
-                )
-              : Promise.resolve(null),
-          ]);
-          const container = mapContainer.current;
-          if (cancelled || !container) return;
+    // Directional arrows for inline routes draw from the route answer.
+    const attachArrows = (targetMap: mapboxgl.Map) => {
+      routeArrows.current?.remove();
+      routeArrows.current = attachRouteArrows(
+        targetMap,
+        bikeRoutes,
+        inlineRouteIds,
+        targetMap.getLayer(BIKE_ROUTE_LAYER_ID) ? routeCollection : null,
+      );
+    };
 
-          const newMap = new mapboxgl.Map({
-            container,
-            style: mapStyle,
-            center: embedOptions.center ?? mapConfig.defaultView.center,
-            zoom: embedOptions.zoom ?? mapConfig.defaultView.zoom,
-            pitch: mapConfig.defaultView.pitch,
-            bearing: mapConfig.defaultView.bearing,
-            antialias: false,
-            performanceMetricsCollection: false,
-          });
+    // Everything the app adds to a loaded style. A style swap discards all
+    // of it, so this runs for every style the map loads.
+    const attachStyleContent = (targetMap: mapboxgl.Map) => {
+      const routeBeforeId = routeLabelLayerId(targetMap.getStyle().layers);
 
-          map.current = newMap;
-          // eslint-disable-next-line @typescript-eslint/no-explicit-any
-          (window as any).__map = newMap;
+      hideStyleLayers(targetMap, [
+        ...hiddenStyleLayerIds,
+        ...inactiveStyleRouteLayerIds(bikeRoutes, configuredInlineRouteIds),
+      ]);
 
-          // Add basic controls
-          newMap.addControl(new mapboxgl.NavigationControl());
+      if (bikeRoutesUrl) {
+        ensureInlineRoutes(
+          targetMap,
+          routeCollection,
+          inlineRoutes,
+          routeBeforeId,
+        );
+      }
 
-          // Registered before the load await, not after it: a token that is
-          // present but revoked makes the style request fail, 'load' never
-          // fires, and an error handler installed further down would never be
-          // reached — the map would hang silently with a clean console.
-          newMap.on('error', (event: { error?: Error }) => {
-            console.error('Map error:', event.error);
-          });
+      const combinedRouteLayer = targetMap.getLayer(BIKE_ROUTE_LAYER_ID);
 
-          // Wait for the style to load, but give up if it errors so the
-          // fallback can render instead of waiting forever. Offline, a style
-          // that cannot load is swapped for the blank offline one.
-          await waitForMapLoad(newMap);
-          if (cancelled || map.current !== newMap) return;
-
-          const routeBeforeId = routeLabelLayerId(newMap.getStyle().layers);
-
-          hideStyleLayers(newMap, [
-            ...hiddenStyleLayerIds,
-            ...inactiveStyleRouteLayerIds(bikeRoutes, configuredInlineRouteIds),
-          ]);
-
-          // Runtime-owned routes never fall back to same-named Studio layers.
-          // If the database has no usable geometry, that route remains absent.
-          const configuredInlineIds = new Set(configuredInlineRouteIds);
-          const configuredInlineRoutes = bikeRoutes.filter((route) =>
-            configuredInlineIds.has(route.id),
-          );
-          inlineRoutesRef.current = configuredInlineRoutes;
-          if (bikeRoutesUrl) {
-            ensureInlineRoutes(
-              newMap,
-              routeCollection,
-              configuredInlineRoutes,
-              routeBeforeId,
-            );
-          }
-          const inlineRouteIds = configuredInlineIds;
-
-          const combinedRouteLayer = newMap.getLayer(BIKE_ROUTE_LAYER_ID);
-
-          // Cities can still rely on route layers baked into the Studio style
-          // while they migrate to the shared GeoJSON source. Preserve that
-          // path. A city can migrate one route at a time, so style every route
-          // not supplied by the shared GeoJSON layer.
-          for (const route of bikeRoutes) {
-            if (inlineRouteIds.has(route.id)) {
-              continue;
-            }
-            const layer = newMap.getLayer(route.id);
-            if (layer?.type !== 'line' || !('source' in layer)) {
-              continue;
-            }
-
-            newMap.setPaintProperty(layer.id, 'line-width', route.defaultWidth);
-            newMap.setPaintProperty(layer.id, 'line-color', route.color);
-            newMap.setPaintProperty(layer.id, 'line-opacity', 0.2);
-            newMap.setLayoutProperty(layer.id, 'line-cap', 'round');
-            newMap.setLayoutProperty(layer.id, 'line-join', 'round');
-            newMap.setLayoutProperty(layer.id, 'visibility', 'visible');
-
-            newMap.moveLayer(layer.id, routeBeforeId);
-
-            const casingId = `${layer.id}-casing`;
-            if (!newMap.getLayer(casingId)) {
-              newMap.addLayer(
-                {
-                  id: casingId,
-                  type: 'line',
-                  source: layer.source,
-                  ...('source-layer' in layer && layer['source-layer']
-                    ? { 'source-layer': layer['source-layer'] }
-                    : {}),
-                  layout: { 'line-cap': 'round', 'line-join': 'round' },
-                  paint: {
-                    'line-color': '#ffffff',
-                    'line-width': route.defaultWidth + 2,
-                    'line-opacity': 0.3,
-                  },
-                  ...('filter' in layer && layer.filter
-                    ? { filter: layer.filter }
-                    : {}),
-                },
-                layer.id,
-              );
-            }
-          }
-
-          const routeLayerIds = [
-            ...(combinedRouteLayer ? [BIKE_ROUTE_LAYER_ID] : []),
-            ...bikeRoutes
-              .filter((route) => !inlineRouteIds.has(route.id))
-              .map((route) => route.id)
-              .filter((layerId) => newMap.getLayer(layerId)),
-          ];
-
-          routeArrows.current = attachRouteArrows(
-            newMap,
-            bikeRoutes,
-            inlineRouteIds,
-            combinedRouteLayer ? routeCollection : null,
-          );
-
-          // Route geometry ships with precalculated bounds, avoiding source
-          // scans during initialization and keeping the interaction path fast.
-          initRouteBoundsFromDefaults(bikeRoutes);
-
-          // Casual embeds skip the trail stack and its tile traffic. MTB embeds
-          // attach it because their sidebar and deep links expose trails.
-          const showTrails = !isEmbedRef.current || isMtbEmbed;
-
-          if (showTrails) {
-            // Initialize all mountain bike trail layers. The MTB tileset
-            // isn't included in the Mapbox Studio style, so attach it first.
-            ensureMtnBikeSource(newMap);
-            initMtnBikeColors(newMap);
-            initMtnBikeLayers(newMap);
-          }
-
-          // The optimized style path removes orphan trail data before load.
-          // Keep this as a visual fallback if fetching that style failed.
-          hideStrayStyleLayers(newMap);
-
-          if (showTrails) {
-            // Attach the nationwide OSM bike-trails layer (hidden until toggled).
-            // Its click handler is registered later, after the curated
-            // route/MTB query, so curated trails win overlapping clicks.
-            // Replay any toggle the user flipped before the style finished loading.
-            ensureOsmTrailsSource(newMap);
-            if (osmTrailsVisibleRef.current) {
-              setOsmTrailsVisible(newMap, true);
-            }
-          }
-
-          // The classified bike-network overlay (Casual mode) is lazy-attached
-          // on first toggle (its GeoJSON is multi-MB). Only replay here if the
-          // user already enabled it before the style finished loading.
-          if (bikeNetworkUrl && bikeNetworkVisibleRef.current) {
-            ensureBikeNetworkSource(newMap, bikeNetworkUrl);
-            setBikeNetworkVisible(newMap, true);
-          }
-          if (showTrails) {
-            initTrailBoundsFromDefaults(getMountainBikeTrails());
-
-            // Apply unselected defaults (opacity/width) through the shared
-            // helper so deselect and init stay in sync — see updateMtnBikeOpacity.
-            updateMtnBikeOpacity(newMap, null);
-          }
-
-          const curatedTrailLayerIds = (showTrails ? TRAIL_LAYERS : [])
-            .map((cfg) => cfg.layerId)
-            .filter((layerId) => newMap.getLayer(layerId));
-
-          for (const layerId of [...routeLayerIds, ...curatedTrailLayerIds]) {
-            registerPointerCursor(newMap, layerId);
-          }
-
-          // One screen-space query replaces a wide transparent layer for every
-          // route and curated trail. It preserves a 24px tap target while
-          // removing layers the renderer otherwise evaluates on every frame.
-          // Check curated routes and trails before the nationwide OSM layer.
-          newMap.on('click', (e) => {
-            if (e.defaultPrevented) return;
-            const target = e.originalEvent.target as HTMLElement;
-            if (!newMap.getCanvas().contains(target)) return;
-
-            const routeFeature = queryNearbyLineFeatures(
-              newMap,
-              e.point,
-              routeLayerIds,
-            )[0];
-            if (routeFeature) {
-              const routeId =
-                routeFeature.layer?.id === BIKE_ROUTE_LAYER_ID
-                  ? routeFeature.properties?.id
-                  : routeFeature.layer?.id;
-              if (bikeRoutes.some((route) => route.id === routeId)) {
-                e.preventDefault();
-                selectionStore.select(
-                  { kind: 'route', routeId },
-                  {
-                    isRiderChoice: true,
-                  },
-                );
-                return;
-              }
-            }
-
-            const trailFeature = queryNearbyLineFeatures(
-              newMap,
-              e.point,
-              curatedTrailLayerIds,
-            )[0];
-            if (trailFeature) {
-              const cfg = TRAIL_LAYERS.find(
-                (candidate) => candidate.layerId === trailFeature.layer?.id,
-              );
-              const rawName = cfg
-                ? trailFeature.properties?.[cfg.trailProp]
-                : undefined;
-              const trailName =
-                cfg && rawName !== undefined
-                  ? cfg.matchBy === 'osmId'
-                    ? trailNameForOsmId(rawName)
-                    : String(rawName)
-                  : null;
-              if (trailName) {
-                e.preventDefault();
-                selectionStore.select(
-                  { kind: 'trail', trailName },
-                  {
-                    isRiderChoice: true,
-                  },
-                );
-                return;
-              }
-            }
-
-            const osm = osmTrailsVisibleRef.current
-              ? osmTrailAtPoint(newMap, e)
-              : null;
-            if (osm) {
-              e.preventDefault();
-              void selectionStore.selectOsmTrail(osm.lines, osm.loadProfile);
-            } else {
-              selectionStore.select(null);
-            }
-          });
-
-          if (showTrails)
-            registerPointerCursor(newMap, OSM_TRAILS_HIT_LAYER_ID);
-
-          // Tapping the Mapbox north-arrow compass button should exit
-          // compass (heading-up) mode so the bearing stays north.
-          compassButton = newMap
-            .getContainer()
-            .querySelector('.mapboxgl-ctrl-compass');
-          compassButton?.addEventListener('click', handleCompassButtonClick);
-
-          // Force a resize to ensure proper display
-          resizeTimer = setTimeout(() => {
-            if (map.current) {
-              map.current.resize();
-            }
-          }, 100);
-
-          // Do NOT start the GPS watch here — it begins only when the user
-          // enables tracking or starts recording (see useLocationTracking).
-          initializeGestureWatch();
-
-          // Debug: click map to simulate GPS location
-          if (mapConfig.debug.simulateLocation) {
-            newMap.on('click', (e) => {
-              dispatchMapEvent(MAP_EVENTS.LOCATION_UPDATE, {
-                lng: e.lngLat.lng,
-                lat: e.lngLat.lat,
-              });
-            });
-          }
-
-          // Clear existing marker managers before initialization
-          bikeResourceMarkers.current.clear();
-          bikeRentalMarkers.current.clear();
-
-          // Pre-create bike resource markers
-          const bikeResourceMarkerList = bikeResources.map((resource) =>
-            createBikeResourceMarker(resource),
-          );
-          bikeResourceMarkers.current.setMarkers(bikeResourceMarkerList);
-
-          // Update accuracy circle on zoom — synchronous so circle resizes in
-          // the same frame as the map (RAF batching caused a 1-frame lag)
-          newMap.on('zoom', () => trackingRef.current.syncAccuracyCircle());
-
-          // Signal that the map is fully initialized and ready for events.
-          // Sets a flag first so late listeners (which registered after this
-          // fires) can detect they missed the event — see utils/map-ready.
-          // A teardown may have run while this async init was mid-flight
-          // (Strict Mode's double-mount, Fast Refresh). Signalling ready then
-          // would fire onMapReady consumers at a map that no longer exists.
-          if (map.current !== newMap) return;
-          let previous: MapSelection = null;
-          const applySelection = () => {
-            const selection = selectionStore.get();
-            const last = previous;
-            previous = selection;
-            renderSelection(newMap, selection, last);
-          };
-          unsubscribeSelection = selectionStore.subscribe(applySelection);
-          applySelection();
-          setMapReady();
-          // After Mapbox's 'load': the map is drawn, not a grey placeholder.
-          announcePageReady();
-          // After the map is up, so it never competes with the first draw.
-          saveOfflineCopies(
-            activeCityId,
-            getMountainBikeTrails().map(slugForTrail),
-          );
-        } catch (error) {
-          if (!cancelled) {
-            console.error('Error initializing map:', error);
-            setMapFailed(true);
-          }
+      // Cities can still rely on route layers baked into the Studio style
+      // while they migrate to the shared GeoJSON source. Preserve that
+      // path. A city can migrate one route at a time, so style every route
+      // not supplied by the shared GeoJSON layer.
+      for (const route of bikeRoutes) {
+        if (inlineRouteIds.has(route.id)) {
+          continue;
         }
-      };
+        const layer = targetMap.getLayer(route.id);
+        if (layer?.type !== 'line' || !('source' in layer)) {
+          continue;
+        }
 
-      void initializeMap();
-    }
+        targetMap.setPaintProperty(layer.id, 'line-width', route.defaultWidth);
+        targetMap.setPaintProperty(layer.id, 'line-color', route.color);
+        targetMap.setPaintProperty(layer.id, 'line-opacity', 0.2);
+        targetMap.setLayoutProperty(layer.id, 'line-cap', 'round');
+        targetMap.setLayoutProperty(layer.id, 'line-join', 'round');
+        targetMap.setLayoutProperty(layer.id, 'visibility', 'visible');
 
-    // Capture refs for cleanup
-    const attractionMarkersRef = attractionMarkers.current;
-    const bikeResourceMarkersRef = bikeResourceMarkers.current;
-    const bikeRentalMarkersRef = bikeRentalMarkers.current;
+        targetMap.moveLayer(layer.id, routeBeforeId);
 
-    // Cleanup event listener
-    return () => {
-      cancelled = true;
-      styleRequestController.abort();
+        const casingId = `${layer.id}-casing`;
+        if (!targetMap.getLayer(casingId)) {
+          targetMap.addLayer(
+            {
+              id: casingId,
+              type: 'line',
+              source: layer.source,
+              ...('source-layer' in layer && layer['source-layer']
+                ? { 'source-layer': layer['source-layer'] }
+                : {}),
+              layout: { 'line-cap': 'round', 'line-join': 'round' },
+              paint: {
+                'line-color': '#ffffff',
+                'line-width': route.defaultWidth + 2,
+                'line-opacity': 0.3,
+              },
+              ...('filter' in layer && layer.filter
+                ? { filter: layer.filter }
+                : {}),
+            },
+            layer.id,
+          );
+        }
+      }
+
+      routeLayerIds = [
+        ...(combinedRouteLayer ? [BIKE_ROUTE_LAYER_ID] : []),
+        ...bikeRoutes
+          .filter((route) => !inlineRouteIds.has(route.id))
+          .map((route) => route.id)
+          .filter((layerId) => targetMap.getLayer(layerId)),
+      ];
+
+      if (showTrails) {
+        // Initialize all mountain bike trail layers. The MTB tileset
+        // isn't included in the Mapbox Studio style, so attach it first.
+        ensureMtnBikeSource(targetMap);
+        initMtnBikeColors(targetMap);
+        initMtnBikeLayers(targetMap);
+      }
+
+      // The optimized style path removes orphan trail data before load.
+      // Keep this as a visual fallback if fetching that style failed.
+      hideStrayStyleLayers(targetMap);
+
+      if (showTrails) {
+        // Attach the nationwide OSM bike-trails layer (hidden until toggled).
+        // Its clicks are handled after the curated route/MTB query, so
+        // curated trails win overlapping clicks. Replay any toggle the user
+        // flipped before the style finished loading.
+        ensureOsmTrailsSource(targetMap);
+        if (osmTrailsVisibleRef.current) {
+          setOsmTrailsVisible(targetMap, true);
+        }
+      }
+
+      // The classified bike-network overlay (Casual mode) is lazy-attached
+      // on first toggle (its GeoJSON is multi-MB). Only replay here if the
+      // user already enabled it before the style finished loading.
+      if (bikeNetworkUrl && bikeNetworkVisibleRef.current) {
+        ensureBikeNetworkSource(targetMap, bikeNetworkUrl);
+        setBikeNetworkVisible(targetMap, true);
+      }
+      if (showTrails) {
+        // Apply unselected defaults (opacity/width) through the shared
+        // helper so deselect and init stay in sync — see updateMtnBikeOpacity.
+        updateMtnBikeOpacity(targetMap, null);
+      }
+
+      curatedTrailLayerIds = (showTrails ? TRAIL_LAYERS : [])
+        .map((cfg) => cfg.layerId)
+        .filter((layerId) => targetMap.getLayer(layerId));
+
+      registerPointerCursors(targetMap, [
+        ...routeLayerIds,
+        ...curatedTrailLayerIds,
+        ...(showTrails ? [OSM_TRAILS_HIT_LAYER_ID] : []),
+      ]);
+    };
+
+    const applySelection = () => {
+      const currentMap = map.current;
+      // A swap repaints the selection once the new style has loaded.
+      if (!currentMap || isRestoringStyle) return;
+      const selection = selectionStore.get();
+      const last = previousSelection;
+      previousSelection = selection;
+      renderSelection(currentMap, selection, last);
+    };
+
+    // Everything the init effect set up for the current map instance.
+    const disposeMap = () => {
+      isReady = false;
       compassButton?.removeEventListener('click', handleCompassButtonClick);
+      compassButton = null;
       if (resizeTimer) clearTimeout(resizeTimer);
-
-      // Clean up all markers before removing the map
-      attractionMarkersRef.clear();
-      bikeResourceMarkersRef.clear();
-      bikeRentalMarkersRef.clear();
+      resizeTimer = null;
 
       unsubscribeSelection?.();
+      unsubscribeSelection = undefined;
 
       routeArrows.current?.remove();
       routeArrows.current = null;
+      cursorLayerIds.clear();
 
       if (map.current) {
         map.current.remove();
@@ -1312,6 +1141,381 @@ const MapboxMap = memo(function MapboxMap({
       // immediately against a map that no longer exists, skipping the
       // MAP_READY listener that would have recovered them.
       clearMapReady();
+    };
+
+    // `prefetchedStyle` is a style a recovery attempt has already fetched.
+    const initializeMap = async (
+      prefetchedStyle?: mapboxgl.StyleSpecification,
+    ) => {
+      try {
+        // Ensure FontAwesome is loaded
+        ensureFontAwesomeLoaded();
+
+        // Expose map for console debugging (e.g. querying tileset features)
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        (window as any).__map = null;
+        const [mapStyle, fetchedRoutes] = await Promise.all([
+          prefetchedStyle ??
+            loadOptimizedMapStyle(
+              mapConfig.provider,
+              canPruneStudioRoutes,
+              styleRequestController.signal,
+            ),
+          bikeRoutesUrl && !isMtbEmbed
+            ? fetchRouteCollection(bikeRoutesUrl, styleRequestController.signal)
+            : Promise.resolve(null),
+        ]);
+        const container = mapContainer.current;
+        if (cancelled || !container) return;
+        routeCollection = fetchedRoutes;
+
+        const newMap = new mapboxgl.Map({
+          container,
+          style: mapStyle,
+          center: embedOptions.center ?? mapConfig.defaultView.center,
+          zoom: embedOptions.zoom ?? mapConfig.defaultView.zoom,
+          pitch: mapConfig.defaultView.pitch,
+          bearing: mapConfig.defaultView.bearing,
+          antialias: false,
+          performanceMetricsCollection: false,
+        });
+
+        map.current = newMap;
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        (window as any).__map = newMap;
+
+        // Add basic controls
+        newMap.addControl(new mapboxgl.NavigationControl());
+
+        // Registered before the load await, not after it: a token that is
+        // present but revoked makes the style request fail, 'load' never
+        // fires, and an error handler installed further down would never be
+        // reached — the map would hang silently with a clean console.
+        newMap.on('error', (event: { error?: Error }) => {
+          console.error('Map error:', event.error);
+        });
+
+        // Wait for the style to load, but give up if it errors so the
+        // fallback can render instead of waiting forever. Offline, a style
+        // that cannot load is swapped for the blank offline one.
+        await waitForMapLoad(newMap);
+        if (cancelled || map.current !== newMap) return;
+
+        attachStyleContent(newMap);
+        attachArrows(newMap);
+
+        // Route geometry ships with precalculated bounds, avoiding source
+        // scans during initialization and keeping the interaction path fast.
+        initRouteBoundsFromDefaults(bikeRoutes);
+        if (showTrails) initTrailBoundsFromDefaults(getMountainBikeTrails());
+
+        // One screen-space query replaces a wide transparent layer for every
+        // route and curated trail. It preserves a 24px tap target while
+        // removing layers the renderer otherwise evaluates on every frame.
+        // Check curated routes and trails before the nationwide OSM layer.
+        newMap.on('click', (e) => {
+          if (e.defaultPrevented) return;
+          const target = e.originalEvent.target as HTMLElement;
+          if (!newMap.getCanvas().contains(target)) return;
+
+          const routeFeature = queryNearbyLineFeatures(
+            newMap,
+            e.point,
+            routeLayerIds,
+          )[0];
+          if (routeFeature) {
+            const routeId =
+              routeFeature.layer?.id === BIKE_ROUTE_LAYER_ID
+                ? routeFeature.properties?.id
+                : routeFeature.layer?.id;
+            if (bikeRoutes.some((route) => route.id === routeId)) {
+              e.preventDefault();
+              selectionStore.select(
+                { kind: 'route', routeId },
+                {
+                  isRiderChoice: true,
+                },
+              );
+              return;
+            }
+          }
+
+          const trailFeature = queryNearbyLineFeatures(
+            newMap,
+            e.point,
+            curatedTrailLayerIds,
+          )[0];
+          if (trailFeature) {
+            const cfg = TRAIL_LAYERS.find(
+              (candidate) => candidate.layerId === trailFeature.layer?.id,
+            );
+            const rawName = cfg
+              ? trailFeature.properties?.[cfg.trailProp]
+              : undefined;
+            const trailName =
+              cfg && rawName !== undefined
+                ? cfg.matchBy === 'osmId'
+                  ? trailNameForOsmId(rawName)
+                  : String(rawName)
+                : null;
+            if (trailName) {
+              e.preventDefault();
+              selectionStore.select(
+                { kind: 'trail', trailName },
+                {
+                  isRiderChoice: true,
+                },
+              );
+              return;
+            }
+          }
+
+          const osm = osmTrailsVisibleRef.current
+            ? osmTrailAtPoint(newMap, e)
+            : null;
+          if (osm) {
+            e.preventDefault();
+            void selectionStore.selectOsmTrail(osm.lines, osm.loadProfile);
+          } else {
+            selectionStore.select(null);
+          }
+        });
+
+        // Tapping the Mapbox north-arrow compass button should exit
+        // compass (heading-up) mode so the bearing stays north.
+        compassButton = newMap
+          .getContainer()
+          .querySelector('.mapboxgl-ctrl-compass');
+        compassButton?.addEventListener('click', handleCompassButtonClick);
+
+        // Force a resize to ensure proper display
+        resizeTimer = setTimeout(() => {
+          if (map.current) {
+            map.current.resize();
+          }
+        }, 100);
+
+        // Do NOT start the GPS watch here — it begins only when the user
+        // enables tracking or starts recording (see useLocationTracking).
+        initializeGestureWatch();
+
+        // Debug: click map to simulate GPS location
+        if (mapConfig.debug.simulateLocation) {
+          newMap.on('click', (e) => {
+            dispatchMapEvent(MAP_EVENTS.LOCATION_UPDATE, {
+              lng: e.lngLat.lng,
+              lat: e.lngLat.lat,
+            });
+          });
+        }
+
+        // Clear existing marker managers before initialization
+        bikeResourceMarkers.current.clear();
+        bikeRentalMarkers.current.clear();
+
+        // Pre-create bike resource markers
+        const bikeResourceMarkerList = bikeResources.map((resource) =>
+          createBikeResourceMarker(resource),
+        );
+        bikeResourceMarkers.current.setMarkers(bikeResourceMarkerList);
+
+        // Update accuracy circle on zoom — synchronous so circle resizes in
+        // the same frame as the map (RAF batching caused a 1-frame lag)
+        newMap.on('zoom', () => trackingRef.current.syncAccuracyCircle());
+
+        // Signal that the map is fully initialized and ready for events.
+        // Sets a flag first so late listeners (which registered after this
+        // fires) can detect they missed the event — see utils/map-ready.
+        // A teardown may have run while this async init was mid-flight
+        // (Strict Mode's double-mount, Fast Refresh). Signalling ready then
+        // would fire onMapReady consumers at a map that no longer exists.
+        if (map.current !== newMap) return;
+        previousSelection = null;
+        unsubscribeSelection = selectionStore.subscribe(applySelection);
+        applySelection();
+        isReady = true;
+        recoveryAttempt = 0;
+        if (hasFailed) {
+          hasFailed = false;
+          setMapFailed(false);
+        }
+        setMapReady();
+        // After Mapbox's 'load': the map is drawn, not a grey placeholder.
+        announcePageReady();
+        // After the map is up, so it never competes with the first draw.
+        saveOfflineCopies(
+          activeCityId,
+          getMountainBikeTrails().map(slugForTrail),
+        );
+      } catch (error) {
+        if (!cancelled) {
+          console.error('Error initializing map:', error);
+          hasFailed = true;
+          setMapFailed(true);
+        }
+      }
+    };
+
+    // Swaps the fetched basemap in for the offline style, then adds the
+    // app's layers and the current selection to whichever style loaded.
+    const restoreBasemap = async (
+      currentMap: mapboxgl.Map,
+      style: mapboxgl.StyleSpecification,
+    ) => {
+      isRestoringStyle = true;
+      let isRestored: boolean;
+      try {
+        isRestored = await restoreMapStyle(currentMap, style);
+      } finally {
+        isRestoringStyle = false;
+      }
+      if (cancelled || map.current !== currentMap) return false;
+      attachStyleContent(currentMap);
+      attachArrows(currentMap);
+      // A selection made during the swap still gets its camera move and
+      // toast; one the map already showed is only painted again.
+      if (selectionStore.get() === previousSelection) {
+        repaintSelection(currentMap, previousSelection);
+      } else {
+        applySelection();
+      }
+      return isRestored;
+    };
+
+    const refreshContentIfStale = () => {
+      const currentMap = map.current;
+      if (!currentMap || !isReady || isRestoringStyle) return;
+      const nowMs = Date.now();
+      const isStale = shouldRefreshMapContent({
+        isOnline: navigator.onLine,
+        isVisible: document.visibilityState === 'visible',
+        lastLoadedAtMs,
+        nowMs,
+        isShowingSavedCopies: getOldestSavedContentMs() !== null,
+        isMissingRoutes:
+          Boolean(bikeRoutesUrl) &&
+          inlineRoutes.length > 0 &&
+          !currentMap.getSource(BIKE_ROUTE_SOURCE_ID),
+      });
+      if (!isStale) return;
+      lastLoadedAtMs = nowMs;
+      void refreshMapContent(currentMap, bikeRoutesUrl, inlineRoutes).then(
+        ({ routeCollection: freshRoutes, didAddRouteLayer }) => {
+          if (cancelled || map.current !== currentMap) return;
+          if (freshRoutes) routeCollection = freshRoutes;
+          if (!didAddRouteLayer) return;
+          // The first route answer after a failed launch: make the new
+          // layer clickable and give it arrows and the selection's opacity.
+          routeLayerIds = [
+            BIKE_ROUTE_LAYER_ID,
+            ...routeLayerIds.filter((id) => id !== BIKE_ROUTE_LAYER_ID),
+          ];
+          registerPointerCursors(currentMap, [BIKE_ROUTE_LAYER_ID]);
+          attachArrows(currentMap);
+          renderRouteSelection(selectionStore.get());
+        },
+      );
+    };
+
+    const currentRecoveryStep = () => {
+      const currentMap = map.current;
+      return basemapRecoveryStep({
+        hasFailed,
+        isShowingOfflineStyle:
+          isReady &&
+          !isRestoringStyle &&
+          currentMap !== null &&
+          isShowingOfflineStyle(currentMap),
+        isOnline: navigator.onLine !== false,
+        isVisible: document.visibilityState === 'visible',
+      });
+    };
+
+    const scheduleRecovery = () => {
+      if (cancelled || recoveryTimer || currentRecoveryStep() === 'none') {
+        return;
+      }
+      recoveryTimer = setTimeout(() => {
+        recoveryTimer = null;
+        void recoverMap();
+      }, basemapRetryDelayMs(recoveryAttempt));
+      recoveryAttempt += 1;
+    };
+
+    // Runs on `online`, on returning to the app and on the retry timer.
+    const recoverMap = async () => {
+      if (recoveryTimer) {
+        clearTimeout(recoveryTimer);
+        recoveryTimer = null;
+      }
+      if (cancelled || isRecovering) return;
+      const step = currentRecoveryStep();
+      if (step === 'reinitialize' || step === 'restore-style') {
+        isRecovering = true;
+        try {
+          // The same request as a normal launch. A string is the configured
+          // style URL, returned when the request failed or the style could
+          // not be pruned: no basemap this attempt can be sure to load.
+          const style = await loadOptimizedMapStyle(
+            mapConfig.provider,
+            canPruneStudioRoutes,
+            styleRequestController.signal,
+          );
+          if (!cancelled && typeof style !== 'string') {
+            if (step === 'reinitialize') {
+              // Offline this is the offline style: the city's own layers on
+              // grey beat "Map unavailable", and the next step restores it.
+              disposeMap();
+              await initializeMap(style);
+            } else if (!isOfflineMapStyle(style) && map.current) {
+              const isRestored = await restoreBasemap(map.current, style);
+              if (isRestored) recoveryAttempt = 0;
+            }
+          }
+        } catch (error) {
+          if (!cancelled) console.warn('Could not restore the basemap.', error);
+        } finally {
+          isRecovering = false;
+        }
+      }
+      if (cancelled) return;
+      refreshContentIfStale();
+      scheduleRecovery();
+    };
+
+    const handleOnline = () => {
+      recoveryAttempt = 0;
+      void recoverMap();
+    };
+    const handleVisibilityChange = () => {
+      void recoverMap();
+    };
+    window.addEventListener('online', handleOnline);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+
+    if (mapContainer.current) {
+      void initializeMap().then(scheduleRecovery);
+    }
+
+    // Capture refs for cleanup
+    const attractionMarkersRef = attractionMarkers.current;
+    const bikeResourceMarkersRef = bikeResourceMarkers.current;
+    const bikeRentalMarkersRef = bikeRentalMarkers.current;
+
+    // Cleanup event listener
+    return () => {
+      cancelled = true;
+      styleRequestController.abort();
+      if (recoveryTimer) clearTimeout(recoveryTimer);
+      window.removeEventListener('online', handleOnline);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+
+      // Clean up all markers before removing the map
+      attractionMarkersRef.clear();
+      bikeResourceMarkersRef.clear();
+      bikeRentalMarkersRef.clear();
+
+      disposeMap();
     };
     // embedOptions is read only for its value at mount time (the initial
     // center/zoom); this effect must still only run once on mount.
@@ -1484,6 +1688,18 @@ function MapUnavailable() {
         </p>
       </div>
     </div>
+  );
+}
+
+function addSelectedRideLayer(
+  currentMap: mapboxgl.Map,
+  points: RecordedRide['points'],
+): void {
+  addRideLayer(
+    currentMap,
+    splitRideSegments(points).map((segment) =>
+      segment.map(({ lng, lat }) => [lng, lat]),
+    ),
   );
 }
 

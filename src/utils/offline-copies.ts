@@ -101,14 +101,16 @@ interface MapContentState {
   lastLoadedAtMs: number;
   nowMs: number;
   isShowingSavedCopies: boolean;
+  /** The map draws runtime routes but has no route source yet. */
+  isMissingRoutes?: boolean;
 }
 
 /**
  * Whether to fetch the map's trails and routes again: on regaining signal or
- * returning to the app, when what it shows came from saved copies or is
- * older than half an hour. Online fetches go through the worker's
- * network-first rule, so this is how a content edit reaches a page that has
- * stayed open.
+ * returning to the app, when what it shows came from saved copies, is older
+ * than half an hour, or lacks its routes because their first request failed
+ * with no saved copy. Online fetches go through the worker's network-first
+ * rule, so this is how a content edit reaches a page that has stayed open.
  */
 export function shouldRefreshMapContent({
   isOnline,
@@ -116,10 +118,13 @@ export function shouldRefreshMapContent({
   lastLoadedAtMs,
   nowMs,
   isShowingSavedCopies,
+  isMissingRoutes = false,
 }: MapContentState): boolean {
   if (!isOnline || !isVisible) return false;
   return (
-    isShowingSavedCopies || nowMs - lastLoadedAtMs >= MAP_CONTENT_REFRESH_MS
+    isShowingSavedCopies ||
+    isMissingRoutes ||
+    nowMs - lastLoadedAtMs >= MAP_CONTENT_REFRESH_MS
   );
 }
 

@@ -3,6 +3,7 @@ import type * as GeoJSON from 'geojson';
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import {
+  updateRideLayer,
   geocodeAddress,
   updateRouteOpacity,
   calculateRouteBounds,
@@ -16,6 +17,9 @@ import {
   removeOverdrawnBasemapImports,
   loadOptimizedMapStyle,
   offlineMapStyle,
+  isOfflineMapStyle,
+  isShowingOfflineStyle,
+  restoreMapStyle,
   waitForMapLoad,
   detectTrailAtPoint,
   toLngLatBounds,
@@ -1090,6 +1094,106 @@ describe('refreshMapContent', () => {
 
     expect(setData.get(BIKE_ROUTE_SOURCE_ID)).not.toHaveBeenCalled();
   });
+
+  /** A loaded map with no route source: the launch's route request failed. */
+  function mapWithoutRoutes() {
+    const sources = new Map<string, unknown>();
+    const layers = new Map<string, mapboxgl.AnyLayer>();
+    const map = {
+      getSource: vi.fn((id: string) => sources.get(id)),
+      addSource: vi.fn((id: string, spec: unknown) => sources.set(id, spec)),
+      getLayer: vi.fn((id: string) => layers.get(id)),
+      removeLayer: vi.fn((id: string) => layers.delete(id)),
+      addLayer: vi.fn((layer: mapboxgl.AnyLayer) => {
+        layers.set(layer.id, layer);
+      }),
+      getStyle: vi.fn(() => ({
+        layers: [{ id: 'road-label', type: 'symbol', 'source-layer': 'road' }],
+      })),
+    };
+    return { map, layers };
+  }
+
+  it('creates the route layer when the launch had no route answer', async () => {
+    const previousFetch = global.fetch;
+    global.fetch = vi.fn(async () =>
+      answer({
+        type: 'FeatureCollection',
+        features: [route('riverwalk'), route('retired')],
+      }),
+    ) as unknown as typeof fetch;
+    const { map, layers } = mapWithoutRoutes();
+
+    let result;
+    try {
+      result = await refreshMapContent(
+        map as unknown as mapboxgl.Map,
+        ROUTES_URL,
+        [{ id: 'riverwalk', color: '#2563EB', defaultWidth: 4 } as BikeRoute],
+      );
+    } finally {
+      global.fetch = previousFetch;
+    }
+
+    expect(map.addSource).toHaveBeenCalledExactlyOnceWith(
+      BIKE_ROUTE_SOURCE_ID,
+      expect.objectContaining({
+        data: { type: 'FeatureCollection', features: [route('riverwalk')] },
+      }),
+    );
+    expect([...layers.keys()]).toEqual([
+      BIKE_ROUTE_CASING_LAYER_ID,
+      BIKE_ROUTE_LAYER_ID,
+    ]);
+    // Under the road labels, where the launch would have put them.
+    expect(map.addLayer).toHaveBeenLastCalledWith(
+      expect.objectContaining({ id: BIKE_ROUTE_LAYER_ID }),
+      'road-label',
+    );
+    expect(result).toEqual({
+      routeCollection: {
+        type: 'FeatureCollection',
+        features: [route('riverwalk'), route('retired')],
+      },
+      didAddRouteLayer: true,
+    });
+  });
+
+  it('asks again on the next refresh while the route request keeps failing', async () => {
+    const previousFetch = global.fetch;
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(new Response('', { status: 503 }))
+      .mockResolvedValueOnce(
+        answer({ type: 'FeatureCollection', features: [route('riverwalk')] }),
+      );
+    global.fetch = fetchMock as unknown as typeof fetch;
+    const { map } = mapWithoutRoutes();
+    const routes = [{ id: 'riverwalk' } as BikeRoute];
+
+    let first;
+    let second;
+    try {
+      first = await refreshMapContent(
+        map as unknown as mapboxgl.Map,
+        ROUTES_URL,
+        routes,
+      );
+      second = await refreshMapContent(
+        map as unknown as mapboxgl.Map,
+        ROUTES_URL,
+        routes,
+      );
+    } finally {
+      global.fetch = previousFetch;
+      warn.mockRestore();
+    }
+
+    expect(first).toEqual({ routeCollection: null, didAddRouteLayer: false });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(second?.didAddRouteLayer).toBe(true);
+  });
 });
 
 describe('loadCuratedGeojson', () => {
@@ -1452,6 +1556,36 @@ describe('removeOverdrawnBasemapImports', () => {
   });
 });
 
+describe('updateRideLayer', () => {
+  function rideMap(isStyleLoaded: boolean) {
+    return {
+      getSource: vi.fn().mockReturnValue(undefined),
+      getLayer: vi.fn().mockReturnValue(undefined),
+      isStyleLoaded: vi.fn().mockReturnValue(isStyleLoaded),
+      addSource: vi.fn(),
+      addLayer: vi.fn(),
+    } as unknown as mapboxgl.Map;
+  }
+  const segments: [number, number][][] = [
+    [
+      [-85.3, 35.0],
+      [-85.31, 35.01],
+    ],
+  ];
+
+  it('waits for the next fix while a new style is still loading', () => {
+    const map = rideMap(false);
+    expect(() => updateRideLayer(map, segments)).not.toThrow();
+    expect(map.addSource).not.toHaveBeenCalled();
+  });
+
+  it('adds the track once the style can take it', () => {
+    const map = rideMap(true);
+    updateRideLayer(map, segments);
+    expect(map.addSource).toHaveBeenCalled();
+  });
+});
+
 describe('detectTrailAtPoint', () => {
   function createMockMap(
     overrides: Record<string, unknown> = {},
@@ -1809,6 +1943,84 @@ describe('offline basemap', () => {
 
     await expect(loaded).resolves.toBeUndefined();
     expect(map.setStyle).toHaveBeenCalledExactlyOnceWith(offlineMapStyle());
+  });
+
+  it('tells the offline style from a Mapbox style', () => {
+    expect(isOfflineMapStyle(offlineMapStyle())).toBe(true);
+    expect(
+      isOfflineMapStyle({
+        version: 8,
+        sources: {},
+        layers: [{ id: 'land', type: 'background' }],
+      }),
+    ).toBe(false);
+    expect(isOfflineMapStyle('mapbox://styles/example/style')).toBe(false);
+
+    const layerIds = new Set(offlineMapStyle().layers.map(({ id }) => id));
+    const onOffline = {
+      getLayer: (id: string) => (layerIds.has(id) ? {} : undefined),
+    } as unknown as mapboxgl.Map;
+    const onBasemap = {
+      getLayer: () => undefined,
+    } as unknown as mapboxgl.Map;
+    expect(isShowingOfflineStyle(onOffline)).toBe(true);
+    expect(isShowingOfflineStyle(onBasemap)).toBe(false);
+  });
+
+  const basemap: mapboxgl.StyleSpecification = {
+    version: 8,
+    sources: {},
+    layers: [{ id: 'land', type: 'background' }],
+  };
+
+  it('restores the basemap with a full rebuild once its style loads', async () => {
+    const map = fakeLoadingMap();
+    const restored = restoreMapStyle(map as unknown as mapboxgl.Map, basemap);
+
+    map.fire('error', { error: new Error('tile'), tile: {} });
+    map.fire('style.load');
+
+    await expect(restored).resolves.toBe(true);
+    expect(map.setStyle).toHaveBeenCalledExactlyOnceWith(basemap, {
+      diff: false,
+    });
+  });
+
+  it('goes back to the offline style when the basemap fails to load', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const map = fakeLoadingMap();
+    const restored = restoreMapStyle(map as unknown as mapboxgl.Map, basemap);
+
+    map.fire('error', { error: new Error('Failed to load imports') });
+    map.fire('style.load');
+
+    await expect(restored).resolves.toBe(false);
+    expect(map.setStyle).toHaveBeenLastCalledWith(offlineMapStyle(), {
+      diff: false,
+    });
+    warn.mockRestore();
+  });
+
+  it('goes back to the offline style when the basemap never loads', async () => {
+    vi.useFakeTimers();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const map = fakeLoadingMap();
+    const restored = restoreMapStyle(
+      map as unknown as mapboxgl.Map,
+      basemap,
+      1_000,
+    );
+
+    vi.advanceTimersByTime(1_000);
+    map.fire('style.load');
+
+    await expect(restored).resolves.toBe(false);
+    expect(map.setStyle).toHaveBeenCalledTimes(2);
+    expect(map.setStyle).toHaveBeenLastCalledWith(offlineMapStyle(), {
+      diff: false,
+    });
+    warn.mockRestore();
+    vi.useRealTimers();
   });
 
   it('reports a style that fails online (a revoked token)', async () => {

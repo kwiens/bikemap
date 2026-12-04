@@ -124,7 +124,7 @@ export const BIKE_ROUTE_CASING_LAYER_ID = 'bike-routes-casing';
 export const LINE_HIT_TOLERANCE_PX = 12;
 
 function routePropertyExpression(
-  routes: BikeRoute[],
+  routes: readonly BikeRoute[],
   property: 'color' | 'defaultWidth',
 ): mapboxgl.Expression {
   const expression: unknown[] = ['match', ['get', 'id']];
@@ -263,9 +263,10 @@ export async function loadOptimizedMapStyle(
     if (signal?.aborted) throw error;
     // No answer at all. Offline, the configured style would fail the same
     // way and leave no map at all, so draw our own trails and routes on a
-    // blank one instead. Online it was a blip (a network switch, a DNS
-    // hiccup): nothing would ever swap the blank style back, so let Mapbox
-    // load the configured style with its own retries, as when pruning fails.
+    // blank one instead. Online it was most likely a blip (a network switch,
+    // a DNS hiccup), so let Mapbox load the configured style, as when
+    // pruning fails, rather than show grey until Map.tsx's next recovery
+    // attempt swaps the basemap back in (utils/basemap-recovery).
     if (typeof navigator !== 'undefined' && navigator.onLine === false) {
       console.warn('Mapbox style unreachable; using the offline style.', error);
       return offlineMapStyle();
@@ -301,6 +302,8 @@ export async function loadOptimizedMapStyle(
 
 /** Behind the map when the basemap cannot load; the app's loading grey. */
 const OFFLINE_BACKGROUND_COLOR = '#f3f4f6';
+/** The offline style's only layer, which no Mapbox style shares. */
+const OFFLINE_BACKGROUND_LAYER_ID = 'offline-background';
 
 /**
  * The style the map falls back to with no connection: no basemap, only a
@@ -319,12 +322,80 @@ export function offlineMapStyle(): mapboxgl.StyleSpecification {
     sources: {},
     layers: [
       {
-        id: 'offline-background',
+        id: OFFLINE_BACKGROUND_LAYER_ID,
         type: 'background',
         paint: { 'background-color': OFFLINE_BACKGROUND_COLOR },
       },
     ],
   };
+}
+
+/** Whether `style` is `offlineMapStyle()` rather than a Mapbox style. */
+export function isOfflineMapStyle(
+  style: mapboxgl.StyleSpecification | string,
+): boolean {
+  return (
+    typeof style !== 'string' &&
+    style.layers.some((layer) => layer.id === OFFLINE_BACKGROUND_LAYER_ID)
+  );
+}
+
+/** Whether the map is drawing on the offline style instead of its basemap. */
+export function isShowingOfflineStyle(map: mapboxgl.Map): boolean {
+  return Boolean(map.getLayer(OFFLINE_BACKGROUND_LAYER_ID));
+}
+
+/** How long a restored style may take to load before it counts as failed. */
+const RESTORE_STYLE_TIMEOUT_MS = 20_000;
+
+/**
+ * Replaces the map's style with `style`, resolving `true` once it has
+ * loaded. A style that errors first (its imports or sprite fail) or takes
+ * longer than `timeoutMs` is swapped for the offline style again, resolving
+ * `false` once that has loaded: it has nothing to fetch, so it always does.
+ *
+ * Either way every source and layer the app added is gone afterwards: add
+ * them again when this settles. `diff: false` rebuilds the style, so
+ * `style.load` always fires; a diff would also delete the app's layers,
+ * just less predictably.
+ */
+export function restoreMapStyle(
+  map: mapboxgl.Map,
+  style: mapboxgl.StyleSpecification,
+  timeoutMs = RESTORE_STYLE_TIMEOUT_MS,
+): Promise<boolean> {
+  // The typings mark the font options as required; Mapbox defaults them.
+  const rebuild = { diff: false } as Parameters<mapboxgl.Map['setStyle']>[1];
+  return new Promise((resolve) => {
+    const settle = () => {
+      clearTimeout(timeout);
+      map.off('error', handleError);
+      map.off('style.load', handleStyleLoad);
+    };
+    const handleStyleLoad = () => {
+      settle();
+      resolve(true);
+    };
+    const fallBack = (reason: unknown) => {
+      settle();
+      console.warn(
+        'Mapbox style failed to load; using the offline style.',
+        reason,
+      );
+      map.once('style.load', () => resolve(false));
+      map.setStyle(offlineMapStyle(), rebuild);
+    };
+    const handleError = (event: { error?: Error; tile?: unknown }) => {
+      if (!event.tile) fallBack(event.error);
+    };
+    const timeout = setTimeout(
+      () => fallBack(new Error(`No style.load within ${timeoutMs} ms`)),
+      timeoutMs,
+    );
+    map.on('error', handleError);
+    map.once('style.load', handleStyleLoad);
+    map.setStyle(style, rebuild);
+  });
 }
 
 /**
@@ -1178,7 +1249,7 @@ export function setBikeNetworkVisible(
 export function ensureInlineRoutes(
   map: mapboxgl.Map,
   collection: GeoJSON.FeatureCollection | null,
-  routes: BikeRoute[],
+  routes: readonly BikeRoute[],
   beforeId: string | undefined,
 ): void {
   try {
@@ -1263,35 +1334,60 @@ function inlineRouteData(
   };
 }
 
+/** What `refreshMapContent` changed about the map's routes. */
+export interface RefreshedRoutes {
+  /** The route answer drawn, or null when none arrived or none applied. */
+  routeCollection: GeoJSON.FeatureCollection | null;
+  /** True when this answer created the route source and layers. */
+  didAddRouteLayer: boolean;
+}
+
 /**
- * Fetches the curated trails and runtime routes the map already shows again
- * and swaps the new data in, keeping layers, selection and camera. Only a
- * source the map has is refreshed. A route answer with none of the routes
+ * Fetches the curated trails and runtime routes again and swaps the new data
+ * in, keeping layers, selection and camera. Only a trail source the map has
+ * is refreshed. Routes are fetched whenever the map draws runtime routes: a
+ * launch whose route request failed with no saved copy has no route source,
+ * and the first answer creates it. A route answer with none of the routes
  * leaves the current lines in place, as a failed one does.
  */
 export async function refreshMapContent(
   map: mapboxgl.Map,
   routesUrl: string | null | undefined,
   inlineRoutes: readonly BikeRoute[],
-): Promise<void> {
+): Promise<RefreshedRoutes> {
   const trailLoads = TRAIL_LAYERS.flatMap((cfg) => {
     const { geojsonFallbackUrl, geojsonUrl, sourceId } = cfg;
     if (!sourceId || !geojsonUrl || !geojsonFallbackUrl) return [];
     if (!map.getSource(sourceId)) return [];
     return [loadCuratedGeojson(map, sourceId, geojsonUrl, geojsonFallbackUrl)];
   });
-  const routeLoad = (async () => {
-    if (!routesUrl || !map.getSource(BIKE_ROUTE_SOURCE_ID)) return;
+  const routeLoad = (async (): Promise<RefreshedRoutes> => {
+    const unchanged = { routeCollection: null, didAddRouteLayer: false };
+    if (!routesUrl || inlineRoutes.length === 0) return unchanged;
     const collection = await fetchRouteCollection(routesUrl);
-    if (!collection) return;
+    if (!collection) return unchanged;
     const data = inlineRouteData(collection, routeIdSet(inlineRoutes));
-    if (data.features.length === 0) return;
+    if (data.features.length === 0) return unchanged;
     const source = map.getSource(BIKE_ROUTE_SOURCE_ID) as
       | mapboxgl.GeoJSONSource
       | undefined;
-    source?.setData?.(data);
+    if (source) {
+      source.setData?.(data);
+      return { routeCollection: collection, didAddRouteLayer: false };
+    }
+    ensureInlineRoutes(
+      map,
+      collection,
+      inlineRoutes,
+      routeLabelLayerId(map.getStyle().layers),
+    );
+    return {
+      routeCollection: collection,
+      didAddRouteLayer: Boolean(map.getLayer(BIKE_ROUTE_LAYER_ID)),
+    };
   })();
-  await Promise.all([...trailLoads, routeLoad]);
+  const [routes] = await Promise.all([routeLoad, ...trailLoads]);
+  return routes;
 }
 
 // --- Selected OSM trail highlight --------------------------------------------
@@ -1719,9 +1815,11 @@ export function updateRideLayer(
     | undefined;
   if (source) {
     source.setData(rideGeometry(segments));
-  } else {
+  } else if (map.isStyleLoaded()) {
     addRideLayer(map, segments);
   }
+  // Mid style swap (the basemap coming back) the style rejects new sources;
+  // the next fix adds the track to the new style.
 }
 
 export function removeRideLayer(map: mapboxgl.Map): void {
