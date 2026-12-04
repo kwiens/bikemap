@@ -8,23 +8,15 @@ import {
 } from 'expo-haptics';
 import { Platform } from 'react-native';
 import type { HapticsAdapter } from '../bridge/host';
-import { hapticPattern, type HapticPattern } from './haptic-pattern';
-
-const ANDROID: Record<
-  Extract<HapticPattern, { kind: 'android' }>['type'],
-  AndroidHaptics
-> = {
-  'context-click': AndroidHaptics.Context_Click,
-  confirm: AndroidHaptics.Confirm,
-  reject: AndroidHaptics.Reject,
-};
+import {
+  hapticPattern,
+  type HapticDevice,
+  type HapticPattern,
+} from './haptic-pattern';
 
 export const expoHaptics: HapticsAdapter = {
   play(effect) {
-    const pattern = hapticPattern(
-      Platform.OS === 'android' ? 'android' : 'ios',
-      effect,
-    );
+    const pattern = hapticPattern(device(), effect);
     switch (pattern.kind) {
       case 'impact':
         return impactAsync(ImpactFeedbackStyle.Light);
@@ -38,4 +30,20 @@ export const expoHaptics: HapticsAdapter = {
         return performAndroidHapticsAsync(ANDROID[pattern.type]);
     }
   },
+};
+
+function device(): HapticDevice {
+  // On Android `Platform.Version` is the API level.
+  return Platform.OS === 'android'
+    ? { os: 'android', apiLevel: Number(Platform.Version) }
+    : { os: 'ios' };
+}
+
+const ANDROID: Record<
+  Extract<HapticPattern, { kind: 'android' }>['type'],
+  AndroidHaptics
+> = {
+  'context-click': AndroidHaptics.Context_Click,
+  confirm: AndroidHaptics.Confirm,
+  reject: AndroidHaptics.Reject,
 };

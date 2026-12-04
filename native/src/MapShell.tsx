@@ -281,6 +281,12 @@ export function MapShell() {
     // forMainFrame), so a failing API call or tile — the trails endpoint's
     // 503 with no database, which the page handles itself — never covers
     // the map. The origin check keeps an off-site page's failure out too.
+    //
+    // Any error document is shown as it is, so lift the splash for it: a
+    // platform page (Vercel's 401 behind deployment protection, a CDN 404)
+    // is not our layout and never sends `page/ready`. Our own 404 does, and
+    // lifting early for it costs nothing.
+    if (event.nativeEvent.statusCode >= 400) hideSplash();
     if (!isSiteUrl(event.nativeEvent.url)) return;
     if (event.nativeEvent.statusCode >= 500) setFailure('error');
   }, []);

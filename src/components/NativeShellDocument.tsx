@@ -4,9 +4,6 @@ import { useEffect } from 'react';
 import { announcePageReady } from '@/platform/native/page-ready';
 import { isInsideNativeShell } from '@/platform/native/transport';
 
-/** Marks a page whose first screen is a map: Map.tsx announces it instead. */
-export const AWAITS_MAP_ATTRIBUTE = 'data-awaits-map';
-
 /**
  * Inside the Expo shell: marks `<html data-native-shell>` for the app-only
  * touch rules in globals.css, and tells the shell that a page with no map
@@ -22,3 +19,9 @@ export function NativeShellDocument(): null {
   }, []);
   return null;
 }
+
+const AWAITS_MAP_ATTRIBUTE = 'data-awaits-map';
+
+/** Spread onto the element of a page whose first screen is a map: Map.tsx
+ *  announces that page once the map has drawn, not this component. */
+export const AWAITS_MAP_PROPS = { [AWAITS_MAP_ATTRIBUTE]: '' };

@@ -8,9 +8,9 @@ vi.mock('@/platform/native/page-ready', () => ({ announcePageReady }));
 
 import { NativeShellDocument } from './NativeShellDocument';
 
-type ShellWindow = {
-  ReactNativeWebView?: { postMessage: (m: string) => void };
-};
+interface ShellWindow {
+  ReactNativeWebView?: { postMessage: (message: string) => void };
+}
 const w = window as unknown as ShellWindow;
 
 describe('NativeShellDocument', () => {

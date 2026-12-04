@@ -2,9 +2,9 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-type ShellWindow = {
-  ReactNativeWebView?: { postMessage: (m: string) => void };
-};
+interface ShellWindow {
+  ReactNativeWebView?: { postMessage: (message: string) => void };
+}
 const w = window as unknown as ShellWindow;
 
 // The once-per-document flag is module state: each test gets a fresh module.

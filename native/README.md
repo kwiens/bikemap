@@ -408,7 +408,8 @@ Check these first, in a preview build with the page open in `chrome://inspect`
   Android toggle location off and on): one warning per loss, not one per
   error. With the system haptics switch off (iOS Sounds & Haptics, Android
   "Touch feedback"), nothing plays and nothing breaks. On Android below 11,
-  `CONFIRM` and `REJECT` do not exist; check what plays on an old device.
+  where `CONFIRM` and `REJECT` do not exist, success and warning fall back
+  to a short vibration: check it is felt and not harsh.
 
 ### Edge to edge
 

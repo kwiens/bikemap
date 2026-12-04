@@ -184,7 +184,8 @@ Only for a host claiming `haptics`.
 
 The Expo app plays `selection` as a light impact, `success` and `warning` as
 the matching notification feedback on iOS, and as `CONTEXT_CLICK`, `CONFIRM`
-and `REJECT` system haptic feedback on Android
+and `REJECT` system haptic feedback on Android 11+; below Android 11, which
+lacks the last two, success and warning use the vibrator
 (`native/src/adapters/haptic-pattern.ts`). Haptics only play while the page
 is running: nothing buzzes for a signal lost while a ride records in the
 background.
