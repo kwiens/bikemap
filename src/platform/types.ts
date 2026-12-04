@@ -122,6 +122,15 @@ export interface ShareService {
 /** `background`: the host records with the screen off and replays the
  *  fixes. `foreground`: the page records from its own position watch, as in
  *  a browser, and nothing is recorded while it cannot run. */
+/** Why the page wants a haptic; the platform decides how it feels. */
+export type HapticEffect = 'selection' | 'success' | 'warning';
+
+export interface HapticsService {
+  isSupported(): boolean;
+  /** Fire and forget. Does nothing where there are no haptics (a browser). */
+  play(effect: HapticEffect): void;
+}
+
 export type RecordingMode = 'background' | 'foreground';
 
 /** `interrupted`: the app was killed and the host is no longer recording.
@@ -271,6 +280,7 @@ export interface PlatformServices {
   keepAwake: KeepAwakeService;
   heading: HeadingService;
   share: ShareService;
+  haptics: HapticsService;
   recording: RecordingService;
   rides: RideStoreService;
 }

@@ -249,6 +249,18 @@ elements by visible text; DOM ids and data attributes are not exposed on iOS.
 6. Saved rides live in the app, not only in the WebView: `src/rides/store.ts`
    answers `rides/*` and the page keeps IndexedDB as a mirror. See "Saved
    rides" below.
+7. The splash screen stays up until the page sends `page/ready`: after
+   Mapbox has drawn the map, or as soon as a page with no map mounts. Not
+   `onLoadEnd`, which fires over the page's grey "Loading map…" placeholder.
+   `SPLASH_TIMEOUT_MS` (8 s) caps it, and an error screen lifts it at once.
+8. Haptics are a capability like the others: the page sends
+   `haptics/play` with why (`selection`, `success`, `warning`) and
+   `src/adapters/haptics.ts` plays it through `expo-haptics`. On Android
+   that is `performHapticFeedback` (follows the system's touch-feedback
+   setting), not the vibrator. `expo-haptics` adds Android's `VIBRATE`
+   permission, a normal one granted at install with no store declaration.
+   In the page, `html[data-native-shell]` marks the app for its
+   touch-only CSS (`src/app/(frontend)/globals.css`).
 
 Decisions worth knowing before changing `MapShell`:
 
@@ -257,7 +269,7 @@ Decisions worth knowing before changing `MapShell`:
   controls with `env(safe-area-inset-*)`, so they clear the notch while the
   map fills the screen. **On Android it is inset by the safe areas**:
   Android WebViews report those insets inconsistently edge to edge, so
-  going full-bleed there needs device testing first.
+  going full-bleed there waits on the checks in "Edge to edge" below.
 - **A dead web process is replaced, not reloaded.** Both platforms kill a
   backgrounded WebView's process under memory pressure, leaving a blank
   view. `MapShell` remounts the WebView when the app is next active. The
@@ -376,6 +388,74 @@ Check these first, in a preview build with the page open in `chrome://inspect`
   with it.
 - **Offline.** Nothing about it has run on a device either; see "Checking
   offline" below.
+- **Splash to map.** A cold launch on a normal connection goes from the
+  splash straight to a drawn map: no grey "Loading map…" screen, no white
+  flash. On a slow connection (Network Link Conditioner, or Android's
+  emulated "edge"), the splash lifts at 8 s at the latest. Launched from a
+  link to a page with no map (`bikechatt://about`), it lifts as soon as the
+  page shows. First launch in airplane mode: the "You're offline" screen
+  appears without waiting out the 8 s. In the page console,
+  `document.documentElement.hasAttribute('data-native-shell')` is `true`.
+- **Touch.** Long-press a sidebar button, a trail name, a marker and the map:
+  no text selection, no callout or menu, and on iOS nothing lifts to drag.
+  Double-tap a sidebar button and the map controls quickly: the page never
+  zooms (the map itself still double-tap zooms). Tapping shows no grey
+  highlight. Text still selects inside the search box.
+- **Haptics.** Tap a route and a trail on the map and in the sidebar: one
+  light tap each. Opening the app on a shared trail link plays nothing, nor
+  does a trail detected under you while riding. Finish a ride long enough
+  to save: one success. Mid-ride, lose GPS (walk into a building, or on
+  Android toggle location off and on): one warning per loss, not one per
+  error. With the system haptics switch off (iOS Sounds & Haptics, Android
+  "Touch feedback"), nothing plays and nothing breaks. On Android below 11,
+  `CONFIRM` and `REJECT` do not exist; check what plays on an old device.
+
+### Edge to edge
+
+iOS draws the WebView edge to edge; Android is still inset by the safe
+areas (see "Decisions" above). On iOS, check 2, 3 and 5 below on an
+iPhone with a notch or Dynamic Island and on one with a home button. On
+Android every check needs a phone before it is turned on, and getting one
+wrong puts the menu and rides buttons where they cannot be tapped. The
+change itself is small: in `MapShell`, use `NO_INSETS` on Android too
+(keep the safe-area padding on the loading and error covers).
+
+1. **Does the page see the insets?** On Android, in a dev build with that
+   change, log `useSafeAreaInsets()` in `MapShell`, then in the page
+   console:
+
+   ```js
+   const p = document.createElement('div');
+   p.style.cssText = 'position:fixed;top:env(safe-area-inset-top);left:env(safe-area-inset-left);right:env(safe-area-inset-right);bottom:env(safe-area-inset-bottom)';
+   document.body.append(p);
+   const r = p.getBoundingClientRect();
+   [r.top, innerWidth - r.right, innerHeight - r.bottom, r.left];
+   ```
+
+   The four numbers must match the native insets (in CSS pixels): portrait,
+   landscape both ways (the camera cutout moves to a side), and back to
+   portrait. On Android check 14 (edge to edge by opt-in) and 15+
+   (enforced), with gesture navigation and with three-button navigation,
+   and on the oldest System WebView you support. Any zero where the native
+   side has a value means the page cannot rely on `env()` there: have the
+   host set `--app-safe-top` (and the others) on `documentElement` from
+   `useSafeAreaInsets()`, in the document-start script and whenever the
+   insets change, and pad with `max(env(safe-area-inset-top),
+   var(--app-safe-top, 0px))` in the dozen places that use `env()` today
+   (`grep -rn safe-area-inset src`).
+2. **Nothing sits under the system bars.** Menu, rides and compass
+   buttons, the recording bar, the offline banner and toasts are below the
+   status bar and clear of the cutout; the open sidebar's and rides panel's
+   headers start below it; the Mapbox logo and attribution, and the phone
+   elevation pane, are above the home indicator or gesture bar.
+3. **The status bar stays readable.** `StatusBar style="dark"` is fixed in
+   `App.tsx`. Check its icons over the map, the open sidebar header, and the
+   welcome modal.
+4. **The keyboard.** With the sidebar search focused, the field stays above
+   the keyboard; on Android 15+ edge to edge no longer resizes the window
+   for you.
+5. **No jump.** The splash-to-map handover and a rotation do not shift the
+   controls after the first frame.
 
 ### Checking offline
 

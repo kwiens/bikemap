@@ -149,7 +149,7 @@ export function MapLegendProvider({
   // Function to handle route selection
   const handleRouteSelect = useCallback(
     (routeId: string) => {
-      select({ kind: 'route', routeId });
+      select({ kind: 'route', routeId }, { isRiderChoice: true });
       closeOnMobile();
     },
     [closeOnMobile, select],
@@ -158,7 +158,7 @@ export function MapLegendProvider({
   // Function to handle trail selection
   const handleTrailSelect = useCallback(
     (trailName: string) => {
-      select({ kind: 'trail', trailName });
+      select({ kind: 'trail', trailName }, { isRiderChoice: true });
       closeOnMobile();
     },
     [closeOnMobile, select],

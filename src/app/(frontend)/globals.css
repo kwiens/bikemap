@@ -221,6 +221,35 @@
     overscroll-behavior: none;
   }
 
+  /*
+   * Inside the Expo app only (NativeShellDocument sets the attribute). The
+   * `html` rule above already turns off selection, the callout and the tap
+   * highlight everywhere. What is left: a quick second tap on a control must
+   * never zoom the page (`manipulation` is the value both engines document
+   * for that), and WebKit still lets a long-pressed link or image be dragged
+   * out of the page. Utilities win over this layer, so the elevation
+   * chart's `touch-none` stays.
+   */
+  html[data-native-shell] :is(
+      a,
+      button,
+      label,
+      select,
+      summary,
+      input,
+      [role='button'],
+      [role='tab'],
+      [role='switch'],
+      [role='checkbox'],
+      [role='radio']
+    ) {
+    @apply touch-manipulation;
+  }
+
+  html[data-native-shell] :is(a, img) {
+    -webkit-user-drag: none;
+  }
+
   /* Next.js app wrapper */
   body > div,
   #__next,

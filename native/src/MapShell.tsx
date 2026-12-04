@@ -23,6 +23,7 @@ import type {
   WebViewHttpErrorEvent,
 } from 'react-native-webview/lib/WebViewTypes';
 import { expoBackgroundLocation } from './adapters/background-location';
+import { expoHaptics } from './adapters/haptics';
 import { expoHeading } from './adapters/heading';
 import { rideJournal } from './adapters/journal-files';
 import { expoKeepAwake } from './adapters/keep-awake';
@@ -61,8 +62,10 @@ function initialPageUrl(): string {
   return (link && sitePageForLink(link)) || site.url;
 }
 
-/** The splash screen is held until the first page is up, but never longer
- *  than this: a page that hangs must not look like a frozen app. */
+/** The splash screen is held until the page says its map is drawn
+ *  (`page/ready`), but never longer than this: a slow network, or a page
+ *  saved offline before it learned to say so, must not look like a frozen
+ *  app. */
 const SPLASH_TIMEOUT_MS = 8000;
 
 type Failure = 'offline' | 'error';
@@ -81,7 +84,8 @@ type SiteWebView = WebView<object>;
  * with `env(safe-area-inset-*)`, which WKWebView reports, so they clear the
  * notch while the map fills the screen. Android stays inset by the safe
  * areas: its WebViews report those insets inconsistently edge to edge, so
- * going full-bleed there needs device testing first.
+ * going full-bleed there waits on the device checks in README "Edge to
+ * edge".
  */
 export function MapShell() {
   const safeAreaInsets = useSafeAreaInsets();
@@ -110,6 +114,7 @@ export function MapShell() {
       keepAwake: expoKeepAwake,
       heading: expoHeading,
       share: expoShare,
+      haptics: expoHaptics,
       recording: { journal: rideJournal, location: expoBackgroundLocation },
       rides: rideStore,
       deliver: (json) => {
@@ -120,6 +125,9 @@ export function MapShell() {
         );
       },
       log: (message, detail) => console.warn(`[bridge] ${message}`, detail),
+      // Not `onLoadEnd`, which fires over the page's grey "Loading map…"
+      // placeholder, before the map has drawn anything.
+      onPageReady: hideSplash,
     });
     hostRef.current = host;
     // Stored ride fixes stream to the page only while it can run.
@@ -139,6 +147,12 @@ export function MapShell() {
     const timer = setTimeout(hideSplash, SPLASH_TIMEOUT_MS);
     return () => clearTimeout(timer);
   }, []);
+
+  // A failed load never sends `page/ready`; the error screen is what the
+  // rider needs to see.
+  useEffect(() => {
+    if (failure) hideSplash();
+  }, [failure]);
 
   // Links the OS hands us while running (the app's own scheme, or the site's
   // https links once universal links are configured) open as pages of the
@@ -247,9 +261,9 @@ export function MapShell() {
     [],
   );
 
+  // The splash stays up past this: see `onPageReady`.
   const handleLoadEnd = useCallback(() => {
     setIsLoading(false);
-    hideSplash();
   }, []);
 
   const handleError = useCallback((event: WebViewErrorEvent) => {
@@ -259,7 +273,6 @@ export function MapShell() {
     // itself; on iOS a failed navigation leaves the previous page running.
     if (Platform.OS === 'android') hostRef.current?.pageReloaded();
     setFailure(isOfflineError(Platform.OS, code, domain) ? 'offline' : 'error');
-    hideSplash();
   }, []);
 
   const handleHttpError = useCallback((event: WebViewHttpErrorEvent) => {

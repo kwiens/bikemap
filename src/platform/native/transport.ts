@@ -62,6 +62,22 @@ export function detectNativeHost(): NativeHostInfo | null {
   return isCompatibleHost(info) ? info : null;
 }
 
+/**
+ * Post one command to the shell, compatible or not. False outside the shell
+ * or when the channel refused it. For announcements that need no reply and
+ * no capability (`page/ready`); services go through a `BridgeTransport`.
+ */
+export function postToShell(command: HostCommand): boolean {
+  const bridge = hostWindow()?.ReactNativeWebView;
+  if (typeof bridge?.postMessage !== 'function') return false;
+  try {
+    bridge.postMessage(encodeCommand(command));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /** How commands leave the page and events arrive. Swappable for tests. */
 export interface BridgeTransport {
   send(command: HostCommand): void;

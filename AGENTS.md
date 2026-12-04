@@ -394,7 +394,8 @@ building it. Everything that touches a device capability goes through
 `src/platform/`:
 
 - **`types.ts`** defines the contracts: `GeolocationService`, `PositionWatch`,
-  `KeepAwakeService`, `HeadingService`, bundled as `PlatformServices` with a
+  `KeepAwakeService`, `HeadingService`, `HapticsService` (silent in a
+  browser), bundled as `PlatformServices` with a
   `kind: 'web' | 'native'`. Fixes are the app's own `PositionFix`, never a DOM
   `GeolocationPosition`; errors are `'permission-denied' | 'unavailable' |
   'timeout'`.
@@ -410,6 +411,10 @@ building it. Everything that touches a device capability goes through
   contract in [`docs/guides/native-shell.md`](docs/guides/native-shell.md));
   anything else is the browser. Change `protocol.ts` and that guide together.
   A capability the host doesn't claim keeps its web implementation.
+  Shell-only page behaviour keys off `isInsideNativeShell()`: the
+  `html[data-native-shell]` touch rules in `globals.css`, and `page/ready`
+  (`announcePageReady`), which lets the app hold its splash until the map
+  has drawn.
 - **`positions` is one shared, ref-counted GPS stream.** `useLocationTracking`
   (the dot, follow-me and compass mode) and `useRideRecording` both subscribe
   to it, so recording never starts a second watch. The first subscriber

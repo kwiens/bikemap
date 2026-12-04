@@ -31,7 +31,8 @@ export default function HomeClient({
   const attractions = isActiveCity ? (content.attractions ?? []) : [];
 
   return (
-    <main className="overflow-hidden fixed inset-0 m-0 p-0">
+    // The map announces itself to the native shell once it has rendered.
+    <main className="overflow-hidden fixed inset-0 m-0 p-0" data-awaits-map>
       <MapSelectionProvider>
         <HomeMap attractions={attractions} />
       </MapSelectionProvider>
