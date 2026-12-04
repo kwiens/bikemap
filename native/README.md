@@ -397,8 +397,9 @@ launch. If `navigator.serviceWorker` is `undefined`, `WKAppBoundDomains` or
    grey offline background (or leftover basemap tiles), the curated trails
    and routes, and the banner "You're offline. Trails and routes saved N
    minutes ago." The sidebar lists the trails with their stats.
-4. **Charts.** Select the trail whose chart you opened in step 2: the chart
-   draws. Select one you never opened: no chart, and nothing breaks.
+4. **Charts.** Select the trail whose chart you opened in step 2, then one
+   you never opened: both charts draw (every chart is saved in the
+   background after the first launch; give it a minute on a slow link).
 5. **Deep link.** With airplane mode still on, open a `bikechatt://` link to
    a trail (`xcrun simctl openurl` / `adb shell am start -d`, or a note with
    the link): the app opens on that trail.
@@ -416,6 +417,13 @@ launch. If `navigator.serviceWorker` is `undefined`, `WKAppBoundDomains` or
 10. **Lost signal mid-session.** With the map open online, turn airplane mode
     on: the banner shows with an age of "just now", and selecting trails
     keeps working.
+11. **Weak signal.** Online, connect to a network with no internet (a phone
+    hotspot whose own data is off, or a captive portal) and reopen the app:
+    after a few seconds the map draws from saved copies and the banner reads
+    "Weak signal. Trails and routes saved …".
+12. **Signal returns.** Open the app in airplane mode, then turn airplane
+    mode off without closing it: the banner goes within a few seconds, and a
+    trail edited in the admin meanwhile shows its new line.
 
 ### Checking background recording
 
