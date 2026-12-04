@@ -4,9 +4,11 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { renderHook, act } from '@testing-library/react';
 import { MAP_EVENTS } from '@/events';
 import {
+  bottomSheetFor,
   getLayout,
   initLayout,
   isMobileViewport,
+  setProfileShown,
   setRidesPanelOpen,
   setSidebarOpen,
   toggleRidesPanel,
@@ -43,7 +45,11 @@ describe('layout store', () => {
     const rec = recordEvents();
     initLayout({ sidebarOpen: false });
     rec.stop();
-    expect(getLayout()).toEqual({ sidebarOpen: false, ridesPanelOpen: false });
+    expect(getLayout()).toEqual({
+      sidebarOpen: false,
+      ridesPanelOpen: false,
+      profileShown: false,
+    });
     expect(rec.events).toEqual([]);
   });
 
@@ -59,9 +65,17 @@ describe('layout store', () => {
   it('keeps the two panels mutually exclusive, closing before opening', () => {
     const rec = recordEvents();
     setRidesPanelOpen(true);
-    expect(getLayout()).toEqual({ sidebarOpen: false, ridesPanelOpen: true });
+    expect(getLayout()).toEqual({
+      sidebarOpen: false,
+      ridesPanelOpen: true,
+      profileShown: false,
+    });
     setSidebarOpen(true);
-    expect(getLayout()).toEqual({ sidebarOpen: true, ridesPanelOpen: false });
+    expect(getLayout()).toEqual({
+      sidebarOpen: true,
+      ridesPanelOpen: false,
+      profileShown: false,
+    });
     rec.stop();
     expect(rec.events).toEqual([
       { type: 'sidebar-toggle', isOpen: false },
@@ -117,5 +131,35 @@ describe('layout store', () => {
       value: original,
       configurable: true,
     });
+  });
+
+  it('hands the phone bottom slot from sheet to sheet', () => {
+    // Menu open on load.
+    expect(bottomSheetFor(getLayout())).toBe('menu');
+    // A selection closes the menu and its profile takes the slot.
+    setSidebarOpen(false);
+    setProfileShown(true);
+    expect(bottomSheetFor(getLayout())).toBe('profile');
+    // Opening the menu over a profile shows the menu.
+    setSidebarOpen(true);
+    expect(bottomSheetFor(getLayout())).toBe('menu');
+    // The rides panel beats both, and closing it gives the slot back.
+    setRidesPanelOpen(true);
+    expect(bottomSheetFor(getLayout())).toBe('rides');
+    setRidesPanelOpen(false);
+    expect(bottomSheetFor(getLayout())).toBe('profile');
+    // Collapsing the profile leaves the menu resting at its peek.
+    setProfileShown(false);
+    expect(bottomSheetFor(getLayout())).toBe('menu');
+  });
+
+  it('reports the profile without dispatching a panel toggle', () => {
+    const rec = recordEvents();
+    const { result } = renderHook(() => useLayout());
+    act(() => setProfileShown(true));
+    act(() => setProfileShown(true));
+    rec.stop();
+    expect(result.current.profileShown).toBe(true);
+    expect(rec.events).toEqual([]);
   });
 });

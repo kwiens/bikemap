@@ -1,0 +1,226 @@
+/** @vitest-environment jsdom */
+
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, fireEvent, render, screen } from '@testing-library/react';
+import { BottomSheet, type SheetSnap } from './BottomSheet';
+import { getSheetInset } from '@/utils/sheet-inset';
+import { translateYOf } from './sheet-geometry';
+
+const SNAPS: readonly SheetSnap[] = ['peek', 'half', 'full'];
+
+beforeEach(() => {
+  vi.stubGlobal(
+    'ResizeObserver',
+    class ResizeObserver {
+      observe() {}
+      disconnect() {}
+    },
+  );
+  vi.stubGlobal('innerHeight', 800);
+  // Frames run when the test says so.
+  vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) =>
+    setTimeout(() => callback(performance.now()), 0),
+  );
+  // jsdom lays nothing out: give the header a height so peek is not zero.
+  vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(
+    function (this: HTMLElement) {
+      return this.querySelector('[data-sheet-handle]') ? 80 : 0;
+    },
+  );
+});
+
+function Sheet({
+  isOpen = true,
+  snap = 'half',
+  onSnap = () => {},
+  isDismissible = false,
+}: {
+  isOpen?: boolean;
+  snap?: SheetSnap;
+  onSnap?: (snap: SheetSnap | 'closed') => void;
+  isDismissible?: boolean;
+}) {
+  return (
+    <BottomSheet
+      label="Map menu"
+      isOpen={isOpen}
+      snap={snap}
+      snapPoints={SNAPS}
+      onSnap={onSnap}
+      isDismissible={isDismissible}
+      header={<span>Header</span>}
+    >
+      <button type="button">Row</button>
+    </BottomSheet>
+  );
+}
+
+function sheetY(): number {
+  return translateYOf(screen.getByRole('dialog').style.transform);
+}
+
+/** Drag the header from `fromY` to `toY` over `steps` moves of 16 ms. */
+function drag(fromY: number, toY: number, steps = 10) {
+  const header = screen.getByText('Header');
+  let time = 1000;
+  fireEvent.pointerDown(header, {
+    pointerId: 1,
+    button: 0,
+    clientX: 100,
+    clientY: fromY,
+    timeStamp: time,
+  });
+  for (let i = 1; i <= steps; i += 1) {
+    time += 16;
+    window.dispatchEvent(
+      Object.assign(
+        new MouseEvent('pointermove', {
+          clientX: 100,
+          clientY: fromY + ((toY - fromY) * i) / steps,
+        }),
+        {
+          pointerId: 1,
+        },
+      ),
+    );
+  }
+  window.dispatchEvent(
+    Object.assign(new MouseEvent('pointerup', { clientX: 100, clientY: toY }), {
+      pointerId: 1,
+    }),
+  );
+}
+
+describe('BottomSheet', () => {
+  it('rests at the snap it is given and reports the map it covers', () => {
+    render(<Sheet snap="half" />);
+    expect(sheetY()).toBe(400);
+    expect(getSheetInset()).toBe(400);
+    expect(screen.getByRole('dialog')).not.toHaveAttribute('aria-modal');
+  });
+
+  it('is inert and off the screen while closed', () => {
+    render(<Sheet isOpen={false} />);
+    const dialog = screen.getByRole('dialog');
+    expect(dialog).toHaveAttribute('inert');
+    expect(sheetY()).toBeGreaterThan(800);
+  });
+
+  it('reports where a slow drag settles, without re-rendering per move', () => {
+    const onSnap = vi.fn();
+    render(<Sheet snap="half" onSnap={onSnap} />);
+    // From half (400) to near full (72 + 0 safe area).
+    drag(410, 90, 40);
+    expect(onSnap).toHaveBeenCalledWith('full');
+  });
+
+  it('moves a flick one snap on even when it barely moved', () => {
+    const onSnap = vi.fn();
+    render(<Sheet snap="half" onSnap={onSnap} />);
+    drag(410, 380, 2);
+    expect(onSnap).toHaveBeenCalledWith('full');
+  });
+
+  it('dismisses below the peek only when dismissible', () => {
+    const onSnap = vi.fn();
+    const { unmount } = render(<Sheet snap="peek" onSnap={onSnap} />);
+    drag(725, 799, 2);
+    expect(onSnap).toHaveBeenLastCalledWith('peek');
+    unmount();
+    render(<Sheet snap="peek" onSnap={onSnap} isDismissible />);
+    drag(725, 799, 2);
+    expect(onSnap).toHaveBeenLastCalledWith('closed');
+  });
+
+  it('lets a tap through but swallows the click that ends a drag', () => {
+    const onClick = vi.fn();
+    render(
+      <BottomSheet
+        label="Map menu"
+        isOpen
+        snap="half"
+        snapPoints={SNAPS}
+        onSnap={() => {}}
+        header={
+          <button type="button" onClick={onClick}>
+            Header
+          </button>
+        }
+      >
+        <div />
+      </BottomSheet>,
+    );
+    fireEvent.click(screen.getByText('Header'));
+    expect(onClick).toHaveBeenCalledOnce();
+    drag(410, 200, 5);
+    fireEvent.click(screen.getByText('Header'));
+    expect(onClick).toHaveBeenCalledOnce();
+  });
+
+  it('steps between snaps from the keyboard', () => {
+    const onSnap = vi.fn();
+    render(<Sheet snap="half" onSnap={onSnap} />);
+    const handle = screen.getByRole('button', { name: 'Collapse map menu' });
+    expect(handle).toHaveAttribute('aria-expanded', 'true');
+    fireEvent.keyDown(handle, { key: 'ArrowUp' });
+    expect(onSnap).toHaveBeenLastCalledWith('full');
+    fireEvent.keyDown(handle, { key: 'ArrowDown' });
+    expect(onSnap).toHaveBeenLastCalledWith('peek');
+    fireEvent.keyDown(screen.getByText('Row'), { key: 'Escape' });
+    expect(onSnap).toHaveBeenLastCalledWith('peek');
+    fireEvent.click(handle);
+    expect(onSnap).toHaveBeenLastCalledWith('peek');
+  });
+
+  it('marks the full sheet modal and lets its body scroll', () => {
+    render(<Sheet snap="full" />);
+    expect(screen.getByRole('dialog')).toHaveAttribute('aria-modal', 'true');
+    const body = screen.getByText('Row').closest('[data-scrollable]');
+    expect(body).not.toBeNull();
+  });
+
+  it('moves focus in from its opener and back out on close', () => {
+    const opener = document.createElement('button');
+    document.body.append(opener);
+    const ref = { current: opener };
+    opener.focus();
+    const { rerender } = render(
+      <BottomSheet
+        label="Map menu"
+        isOpen
+        snap="peek"
+        snapPoints={SNAPS}
+        onSnap={() => {}}
+        header={null}
+        returnFocusRef={ref}
+      >
+        <div />
+      </BottomSheet>,
+    );
+    const props = {
+      label: 'Map menu',
+      isOpen: true,
+      snapPoints: SNAPS,
+      onSnap: () => {},
+      header: null,
+      returnFocusRef: ref,
+    };
+    act(() =>
+      rerender(
+        <BottomSheet {...props} snap="half">
+          <div />
+        </BottomSheet>,
+      ),
+    );
+    expect(document.activeElement).toHaveAttribute('data-sheet-handle');
+    act(() =>
+      rerender(
+        <BottomSheet {...props} snap="peek">
+          <div />
+        </BottomSheet>,
+      ),
+    );
+    expect(document.activeElement).toBe(opener);
+    opener.remove();
+  });
+});

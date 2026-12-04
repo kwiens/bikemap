@@ -3,10 +3,13 @@
 import React from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import {
+  act,
   render as renderReact,
   screen,
   fireEvent,
 } from '@testing-library/react';
+import { getLayout, setProfileShown, setSidebarOpen } from '@/hooks/useLayout';
+import { resetSheetHistory } from '@/components/sheet/sheet-history';
 import type { MapFeature } from '@/data/map-features';
 import { MapLegendProvider } from './MapLegend';
 import { EmbedProvider } from './EmbedContext';
@@ -522,5 +525,95 @@ describe('embed mode', () => {
       type: MAP_EVENTS.LAYER_TOGGLE,
       detail: { layer: 'bikeResources', visible: true },
     });
+  });
+});
+
+describe('phone layout', () => {
+  beforeEach(() => {
+    mockRideStyle = 'mountain';
+    document.cookie.split(';').forEach((c) => {
+      const name = c.split('=')[0].trim();
+      document.cookie = `${name}=; max-age=0; path=/`;
+    });
+    resetSheetHistory();
+    vi.stubGlobal('innerWidth', 375);
+    vi.stubGlobal('innerHeight', 812);
+    vi.stubGlobal(
+      'ResizeObserver',
+      class ResizeObserver {
+        observe() {}
+        disconnect() {}
+      },
+    );
+  });
+
+  afterEach(async () => {
+    vi.unstubAllGlobals();
+    // Let a pending history.back() from a closing sheet finish.
+    await act(async () => {
+      await new Promise((resolve) => {
+        setTimeout(resolve, 20);
+      });
+    });
+  });
+
+  function renderPhone() {
+    return render(
+      <MapLegendProvider attractions={[]}>
+        <div />
+      </MapLegendProvider>,
+    );
+  }
+
+  it('lays the menu out as a bottom sheet instead of the drawer', () => {
+    renderPhone();
+    const sheet = screen.getByRole('dialog', { name: 'Map menu' });
+    const toggle = screen.getByRole('button', { name: 'Close map menu' });
+    expect(toggle).toHaveAttribute('aria-controls', sheet.id);
+    expect(sheet).not.toHaveAttribute('inert');
+  });
+
+  it('opens and closes through the layout store from its handle', () => {
+    renderPhone();
+    const handle = screen.getByRole('button', { name: 'Collapse map menu' });
+    fireEvent.click(handle);
+    expect(getLayout().sidebarOpen).toBe(false);
+    // Still on screen at its peek: it is the home sheet.
+    expect(
+      screen.getByRole('dialog', { name: 'Map menu' }),
+    ).not.toHaveAttribute('inert');
+    fireEvent.click(screen.getByRole('button', { name: 'Expand map menu' }));
+    expect(getLayout().sidebarOpen).toBe(true);
+  });
+
+  it('opens onto the list when a route family is picked at the peek', () => {
+    renderPhone();
+    act(() => setSidebarOpen(false));
+    fireEvent.click(screen.getByRole('button', { name: 'MTB' }));
+    expect(getLayout().sidebarOpen).toBe(true);
+  });
+
+  it('gives the bottom to the profile once a trail is chosen', () => {
+    renderPhone();
+    fireEvent.click(screen.getByText('Select Trail'));
+    expect(getLayout().sidebarOpen).toBe(false);
+    // The elevation pane reports a profile: the menu leaves the screen.
+    act(() => setProfileShown(true));
+    expect(screen.getByRole('dialog', { name: 'Map menu' })).toHaveAttribute(
+      'inert',
+    );
+    act(() => setProfileShown(false));
+  });
+
+  it('closes on the back button', async () => {
+    renderPhone();
+    expect(window.history.state?.__bikemapSheet).toBeTruthy();
+    await act(async () => {
+      window.history.back();
+      await new Promise((resolve) => {
+        setTimeout(resolve, 20);
+      });
+    });
+    expect(getLayout().sidebarOpen).toBe(false);
   });
 });

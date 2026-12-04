@@ -1,6 +1,7 @@
 'use client';
 
 import React, {
+  type ReactNode,
   useState,
   useEffect,
   useId,
@@ -22,7 +23,15 @@ import {
 import { buildProfileGpx } from '@/utils/gpx';
 import { MAP_EVENTS, dispatchMapEvent } from '@/events';
 import { useMapEvent } from '@/hooks/useMapEvent';
-import { setRidesPanelOpen, useLayout } from '@/hooks/useLayout';
+import {
+  bottomSheetFor,
+  setProfileShown,
+  setRidesPanelOpen,
+  useLayout,
+} from '@/hooks/useLayout';
+import { useIsPhone } from '@/hooks/useIsPhone';
+import { BottomSheet, type SheetSnap } from '@/components/sheet/BottomSheet';
+import { replaceUrl } from '@/components/sheet/sheet-history';
 import { useMapSelection } from '@/components/map-selection';
 import { usePlatform } from '@/platform/context';
 import type { ExportFile } from '@/platform/types';
@@ -302,7 +311,9 @@ function trailSelectionUrl(name?: string): string {
 export function ElevationProfile() {
   // Which side panels are open decides where the pane sits (and, on a
   // phone, whether it shows at all).
-  const { sidebarOpen, ridesPanelOpen } = useLayout();
+  const layout = useLayout();
+  const { sidebarOpen, ridesPanelOpen } = layout;
+  const isPhone = useIsPhone();
   const { share } = usePlatform();
   const selection = useMapSelection();
   const curatedTrail = selection?.kind === 'trail' ? selection.trailName : null;
@@ -315,13 +326,32 @@ export function ElevationProfile() {
     () => (ride ? rideToElevationProfile(ride) : null),
     [ride],
   );
-  const profile =
+  const liveProfile =
     selection?.kind === 'osm'
       ? selection.profile
       : curatedTrail && loadedTrail?.name === curatedTrail
         ? loadedTrail.profile
         : rideProfile;
-  const trailName = curatedTrail ?? ride?.name ?? profile?.trail;
+  const liveTrailName = curatedTrail ?? ride?.name ?? liveProfile?.trail;
+  const isShowingLive =
+    !!liveTrailName && !!liveProfile && liveProfile.profile.length >= 2;
+  // A phone sheet slides away after its selection is cleared, so it keeps
+  // drawing the last profile it showed until it is off the screen.
+  const [lastShown, setLastShown] = useState<ShownProfile | null>(null);
+  if (
+    isShowingLive &&
+    (lastShown?.profile !== liveProfile ||
+      lastShown.trailName !== liveTrailName)
+  ) {
+    setLastShown({ profile: liveProfile, trailName: liveTrailName });
+  }
+  const shown = isShowingLive
+    ? { profile: liveProfile, trailName: liveTrailName }
+    : isPhone
+      ? lastShown
+      : { profile: liveProfile, trailName: liveTrailName };
+  const profile = shown?.profile;
+  const trailName = shown?.trailName;
   const [hover, setHover] = useState<number | string | null>(null);
   const hoverIndex = typeof hover === 'number' ? hover : null;
   const [locationIndex, setLocationIndex] = useState<number | null>(null);
@@ -329,21 +359,20 @@ export function ElevationProfile() {
   const svgRef = useRef<SVGSVGElement>(null);
   const [collapsed, setCollapsed] = useState(false);
   const [isShowingActions, setIsShowingActions] = useState(false);
+  // How far the phone sheet is open: fitted to the chart on each selection.
+  const [sheetSnap, setSheetSnap] = useState<SheetSnap>('fit');
   const hasTrailInUrl = useRef(false);
 
   useEffect(() => {
     if (curatedTrail || hasTrailInUrl.current) {
-      window.history.replaceState(
-        window.history.state,
-        '',
-        trailSelectionUrl(curatedTrail ?? undefined),
-      );
+      replaceUrl(trailSelectionUrl(curatedTrail ?? undefined));
       hasTrailInUrl.current = Boolean(curatedTrail);
     }
   }, [curatedTrail]);
 
   useEffect(() => {
     setIsShowingActions(false);
+    setSheetSnap('fit');
     setHover(null);
     setLocationIndex(null);
     dispatchMapEvent(MAP_EVENTS.ELEVATION_HOVER, { lng: null, lat: null });
@@ -462,12 +491,70 @@ export function ElevationProfile() {
 
   const hasProfile = !!trailName && !!profile && profile.profile.length >= 2;
 
-  if (!hasProfile || !profile) return null;
+  // On a phone the pane shares the bottom of the screen with the map menu.
+  const isPaneShown = isShowingLive && !collapsed;
+  useEffect(() => {
+    setProfileShown(isPaneShown);
+  }, [isPaneShown]);
+  useEffect(() => () => setProfileShown(false), []);
+
+  const collapse = useCallback(() => {
+    clearHover();
+    setIsShowingActions(false);
+    setCollapsed(true);
+  }, [clearHover]);
+
+  const handleSheetSnap = useCallback(
+    (snap: SheetSnap | 'closed') => {
+      if (snap === 'closed') collapse();
+      else setSheetSnap(snap);
+    },
+    [collapse],
+  );
+
+  const showButton = (
+    <button
+      onClick={() => {
+        setCollapsed(false);
+        setSheetSnap('fit');
+      }}
+      className={cn(TOGGLE_BTN_CLASS, 'min-h-12 min-w-12')}
+      type="button"
+      title="Show elevation profile"
+    >
+      <FontAwesomeIcon icon={faChartArea} className={TOGGLE_ICON_CLASS} />
+    </button>
+  );
+
+  const phoneSheet = (header: ReactNode, body: ReactNode) => (
+    <>
+      {collapsed && isShowingLive && (
+        /* Sits above whichever sheet rests at the bottom of the screen. */
+        <div className="fixed bottom-0 left-4 z-600 pointer-events-auto translate-y-[calc(-1*var(--sheet-inset,0px)-12px)] transition-transform duration-300">
+          {showButton}
+        </div>
+      )}
+      <BottomSheet
+        label="Elevation profile"
+        isOpen={isPaneShown && bottomSheetFor(layout) === 'profile'}
+        snap={sheetSnap}
+        snapPoints={PROFILE_SNAPS}
+        onSnap={handleSheetSnap}
+        isDismissible
+        className="bg-white"
+        header={header}
+      >
+        {body}
+      </BottomSheet>
+    </>
+  );
+
+  if (!hasProfile || !profile) return isPhone ? phoneSheet(null, null) : null;
 
   const points = profile.profile;
 
   // Mountain icon toggle button (visible when collapsed)
-  if (collapsed) {
+  if (collapsed && !isPhone) {
     return (
       <div
         className={cn(
@@ -475,84 +562,68 @@ export function ElevationProfile() {
           sidebarOpen ? 'left-[296px] max-md:left-4' : 'left-4',
         )}
       >
-        <button
-          onClick={() => setCollapsed(false)}
-          className={cn(TOGGLE_BTN_CLASS, 'min-h-12 min-w-12')}
-          type="button"
-          title="Show elevation profile"
-        >
-          <FontAwesomeIcon icon={faChartArea} className={TOGGLE_ICON_CLASS} />
-        </button>
+        {showButton}
       </div>
     );
   }
 
-  return (
-    <div
-      className={cn(
-        'fixed bottom-4 right-4 max-h-[calc(100dvh-6rem)] overflow-y-auto overscroll-contain bg-white rounded-lg shadow-[0_2px_12px_rgba(0,0,0,0.15)] px-4 pt-2.5 pb-1.5 z-600 pointer-events-auto transition-all duration-300',
-        'max-md:left-2 max-md:right-2 max-md:bottom-[max(60px,env(safe-area-inset-bottom))] max-md:px-3 max-md:pt-2 max-md:pb-2',
-        sidebarOpen ? 'left-[296px] max-md:hidden' : 'left-4',
-        ridesPanelOpen && 'right-[296px]',
-      )}
-    >
-      <div className="mb-1 flex items-center gap-1">
-        <div className="min-w-0 flex-1">
-          {ride ? (
-            <button
-              type="button"
-              onClick={() => setRidesPanelOpen(true)}
-              className="block min-h-12 max-w-full cursor-pointer truncate text-left text-sm font-semibold text-blue-600 hover:text-blue-700 hover:underline"
-            >
-              {trailName}
-            </button>
-          ) : (
-            <span className="block truncate text-sm font-semibold text-gray-800">
-              {trailName}
+  const paneHeader = (
+    <div className="mb-1 flex items-center gap-1">
+      <div className="min-w-0 flex-1">
+        {ride ? (
+          <button
+            type="button"
+            onClick={() => setRidesPanelOpen(true)}
+            className="block min-h-12 max-w-full cursor-pointer truncate text-left text-sm font-semibold text-blue-600 hover:text-blue-700 hover:underline"
+          >
+            {trailName}
+          </button>
+        ) : (
+          <span className="block truncate text-sm font-semibold text-gray-800">
+            {trailName}
+          </span>
+        )}
+        {!isShowingActions && (
+          <div className="flex flex-wrap gap-x-3 text-xs text-gray-600">
+            {/* Headline mileage: profile.distance, which carries the
+                authoritative total (precomputed OSM stats, curated JSON,
+                accuracy-filtered ride stats) and can differ from the
+                tile-simplified chart geometry's sum (the chart subcomponents
+                derive their own x-axis normalizer from the points). */}
+            <span>{(profile.distance / 5280).toFixed(1)} mi</span>
+            <span>
+              +{Math.round(profile.gain).toLocaleString()} ft climbing
             </span>
-          )}
-          {!isShowingActions && (
-            <div className="flex flex-wrap gap-x-3 text-xs text-gray-600">
-              {/* Headline mileage: profile.distance, which carries the
-                  authoritative total (precomputed OSM stats, curated JSON,
-                  accuracy-filtered ride stats) and can differ from the
-                  tile-simplified chart geometry's sum (the chart subcomponents
-                  derive their own x-axis normalizer from the points). */}
-              <span>{(profile.distance / 5280).toFixed(1)} mi</span>
-              <span>
-                +{Math.round(profile.gain).toLocaleString()} ft climbing
-              </span>
-            </div>
-          )}
-        </div>
-        <button
-          className={cn(PANE_CONTROL_CLASS, 'bg-gray-50')}
-          onClick={() => {
-            clearHover();
-            setIsShowingActions(!isShowingActions);
-          }}
-          type="button"
-        >
-          <FontAwesomeIcon
-            aria-hidden="true"
-            icon={isShowingActions ? faChevronDown : faChevronUp}
-          />
-          {isShowingActions ? 'Profile' : 'Actions'}
-        </button>
-        <button
-          aria-label="Hide elevation pane"
-          className={cn(PANE_CONTROL_CLASS, 'px-0 text-xl')}
-          onClick={() => {
-            clearHover();
-            setIsShowingActions(false);
-            setCollapsed(true);
-          }}
-          type="button"
-        >
-          <FontAwesomeIcon aria-hidden="true" icon={faTimes} />
-        </button>
+          </div>
+        )}
       </div>
+      <button
+        className={cn(PANE_CONTROL_CLASS, 'bg-gray-50')}
+        onClick={() => {
+          clearHover();
+          setIsShowingActions(!isShowingActions);
+        }}
+        type="button"
+      >
+        <FontAwesomeIcon
+          aria-hidden="true"
+          icon={isShowingActions ? faChevronDown : faChevronUp}
+        />
+        {isShowingActions ? 'Profile' : 'Actions'}
+      </button>
+      <button
+        aria-label="Hide elevation pane"
+        className={cn(PANE_CONTROL_CLASS, 'px-0 text-xl')}
+        onClick={collapse}
+        type="button"
+      >
+        <FontAwesomeIcon aria-hidden="true" icon={faTimes} />
+      </button>
+    </div>
+  );
 
+  const paneBody = (
+    <>
       {isShowingActions && (
         <div className="grid grid-cols-1 gap-2 py-2 min-[360px]:grid-cols-2">
           <button
@@ -625,7 +696,8 @@ export function ElevationProfile() {
             </span>
           </div>
 
-          <div className="relative flex-1">
+          {/* Scrubbing the chart never drags a phone sheet. */}
+          <div className="relative flex-1" data-sheet-no-drag="">
             <ElevationSvg
               points={points}
               gradeColors={gradeColors}
@@ -681,8 +753,36 @@ export function ElevationProfile() {
           )}
         </div>
       )}
+    </>
+  );
+
+  if (isPhone) {
+    return phoneSheet(
+      <div className="px-3 pb-1">{paneHeader}</div>,
+      <div className="px-3 pb-2">{paneBody}</div>,
+    );
+  }
+
+  return (
+    <div
+      className={cn(
+        'fixed bottom-4 right-4 max-h-[calc(100dvh-6rem)] overflow-y-auto overscroll-contain bg-white rounded-lg shadow-[0_2px_12px_rgba(0,0,0,0.15)] px-4 pt-2.5 pb-1.5 z-600 pointer-events-auto transition-all duration-300',
+        'max-md:left-2 max-md:right-2 max-md:bottom-[max(60px,env(safe-area-inset-bottom))] max-md:px-3 max-md:pt-2 max-md:pb-2',
+        sidebarOpen ? 'left-[296px] max-md:hidden' : 'left-4',
+        ridesPanelOpen && 'right-[296px]',
+      )}
+    >
+      {paneHeader}
+      {paneBody}
     </div>
   );
+}
+
+const PROFILE_SNAPS: readonly SheetSnap[] = ['peek', 'fit'];
+
+interface ShownProfile {
+  profile: ElevationProfileData;
+  trailName: string;
 }
 
 // Memoized SVG — paths and gradients only rebuild when profile/width changes, not on hover

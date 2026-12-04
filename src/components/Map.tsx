@@ -46,6 +46,7 @@ import {
   geocodeAddress,
   updateRouteOpacity,
   flyToBounds,
+  boundsPadding,
   findLocationInArray,
   calculateTrailBounds,
   initTrailBoundsFromDefaults,
@@ -91,6 +92,8 @@ import {
 } from '@/events';
 import { useMapEvent } from '@/hooks/useMapEvent';
 import { clearMapReady, onMapReady, setMapReady } from '@/utils/map-ready';
+import { prefersReducedMotion } from '@/utils/reduced-motion';
+import { getSheetInset, onSheetInsetChange } from '@/utils/sheet-inset';
 import { fetchRouteCollection, runtimeRouteIds } from '@/utils/route-source';
 
 // Ride recording is unreachable in embed mode, and its subtree (history, GPX,
@@ -104,6 +107,8 @@ const RidesPanel = dynamic(
 // Recenter pause durations: how long to suppress auto-centering after
 // programmatic fly-to animations vs user gestures (drag, zoom, scroll).
 const PAUSE_FLY_MS = 5000;
+/** A re-fit that follows a settling sheet, a little longer than its settle. */
+const SHEET_REFIT_MS = 600;
 const PAUSE_GESTURE_MS = 10000;
 
 // Initialize Mapbox access token from config
@@ -176,6 +181,13 @@ const MapboxMap = memo(function MapboxMap({
   const detectConfirmCountRef = useRef(0);
   const isRecordingRef = useRef(false);
   const pauseRecenterUntil = useRef<number>(0);
+  // The selection the camera last fitted, until the rider moves the map
+  // themselves: while it holds, a phone sheet that changes height re-fits it
+  // so the selected trail stays in the uncovered part of the map.
+  const selectionFitRef = useRef<{
+    selection: MapSelection;
+    bounds: mapboxgl.LngLatBounds;
+  } | null>(null);
 
   // Use custom hooks
   const {
@@ -314,7 +326,34 @@ const MapboxMap = memo(function MapboxMap({
 
     map.current.on('dragstart', pauseRecenter);
     map.current.on('wheel', pauseRecenter);
+    map.current.on('movestart', (event) => {
+      if (event.originalEvent) selectionFitRef.current = null;
+    });
   }
+
+  // Keep a fitted selection clear of a phone sheet as it settles at a new
+  // height. Sheets report once per settle, and two can report in one hand-off
+  // (one leaving, one arriving), so the re-fit waits for the next frame.
+  useEffect(() => {
+    let frame = 0;
+    const refit = () => {
+      frame = 0;
+      const fit = selectionFitRef.current;
+      const currentMap = map.current;
+      if (!fit || !currentMap || selectionStore.get() !== fit.selection) return;
+      pauseRecenterUntil.current = Date.now() + PAUSE_FLY_MS;
+      flyToBounds(currentMap, fit.bounds, {
+        durationMs: prefersReducedMotion() ? 0 : SHEET_REFIT_MS,
+      });
+    };
+    const unsubscribe = onSheetInsetChange(() => {
+      if (!frame) frame = requestAnimationFrame(refit);
+    });
+    return () => {
+      unsubscribe();
+      cancelAnimationFrame(frame);
+    };
+  }, [selectionStore]);
 
   const renderRouteSelection = useCallback(
     (selection: MapSelection) => {
@@ -423,6 +462,8 @@ const MapboxMap = memo(function MapboxMap({
         }
       }
 
+      selectionFitRef.current =
+        bounds && selection ? { selection, bounds } : null;
       if (bounds) {
         pauseRecenterUntil.current = Date.now() + PAUSE_FLY_MS;
         flyToBounds(currentMap, bounds);
@@ -558,7 +599,7 @@ const MapboxMap = memo(function MapboxMap({
         if (corners.every((n) => Number.isFinite(n))) {
           pauseRecenterUntil.current = Date.now() + PAUSE_FLY_MS;
           map.current.fitBounds(location.bounds, {
-            padding: 60,
+            ...boundsPadding(map.current),
             maxZoom: 16,
             duration: 1000,
             essential: true,
@@ -590,6 +631,8 @@ const MapboxMap = memo(function MapboxMap({
         pauseRecenterUntil.current = Date.now() + PAUSE_FLY_MS;
         map.current.flyTo({
           center: coordinates,
+          // Centred in the part of the map a phone sheet leaves visible.
+          offset: [0, -getSheetInset() / 2],
           zoom: 17,
           essential: true,
           duration: 1000,

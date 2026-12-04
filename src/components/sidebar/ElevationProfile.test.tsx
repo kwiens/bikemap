@@ -681,3 +681,70 @@ describe('ElevationProfile embed URL state', () => {
     expect(window.location.search).toBe('?mode=mtb&zoom=12');
   });
 });
+
+describe('ElevationProfile on a phone', () => {
+  const profile: ElevationProfileData = {
+    trail: 'Phone Trail',
+    distance: 400,
+    gain: 40,
+    loss: 0,
+    min: 100,
+    max: 140,
+    profile: [
+      [0, 100, -85.3, 35],
+      [200, 120, -85.302, 35.002],
+      [400, 140, -85.304, 35.004],
+    ],
+  };
+
+  beforeEach(() => {
+    initLayout({ sidebarOpen: false });
+    vi.stubGlobal('innerWidth', 375);
+    vi.stubGlobal('innerHeight', 812);
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('takes the bottom sheet and hands it back when collapsed', async () => {
+    render(<ElevationProfile />);
+    const sheet = screen.getByRole('dialog', { name: 'Elevation profile' });
+    expect(sheet).toHaveAttribute('inert');
+    expect(getLayout().profileShown).toBe(false);
+
+    await act(async () => {
+      await selection.selectOsmTrail(async () => profile);
+    });
+    expect(sheet).not.toHaveAttribute('inert');
+    expect(getLayout().profileShown).toBe(true);
+    // The chart scrubs; it never drags the sheet.
+    expect(
+      screen
+        .getByRole('img', { name: 'Elevation profile for Phone Trail' })
+        .closest('[data-sheet-no-drag]'),
+    ).not.toBeNull();
+
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Hide elevation pane' }),
+    );
+    expect(getLayout().profileShown).toBe(false);
+    expect(sheet).toHaveAttribute('inert');
+
+    fireEvent.click(screen.getByTitle('Show elevation profile'));
+    expect(getLayout().profileShown).toBe(true);
+    expect(sheet).not.toHaveAttribute('inert');
+  });
+
+  it('stays down while the map menu is open over it', async () => {
+    initLayout({ sidebarOpen: true });
+    render(<ElevationProfile />);
+    await act(async () => {
+      await selection.selectOsmTrail(async () => profile);
+    });
+    expect(getLayout().profileShown).toBe(true);
+    expect(
+      screen.getByRole('dialog', { name: 'Elevation profile' }),
+    ).toHaveAttribute('inert');
+  });
+});

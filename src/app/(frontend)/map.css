@@ -13,6 +13,25 @@
   }
 }
 
+/* On a phone the bottom sheets cover the bottom of the map. The logo and
+   attribution ride above whichever one is resting there (--sheet-inset is
+   set by src/utils/sheet-inset.ts once per settle), moved with a transform
+   so the compositor animates them alongside the sheet. */
+@media (max-width: 767px) {
+  .mapboxgl-ctrl-bottom-left,
+  .mapboxgl-ctrl-bottom-right {
+    transform: translateY(calc(-1 * var(--sheet-inset, 0px)));
+    transition: transform 0.3s ease-out;
+  }
+}
+
+@media (max-width: 767px) and (prefers-reduced-motion: reduce) {
+  .mapboxgl-ctrl-bottom-left,
+  .mapboxgl-ctrl-bottom-right {
+    transition: none;
+  }
+}
+
 /* Location Marker Styles (Mapbox DOM API) */
 .current-location-marker {
   width: 22px;

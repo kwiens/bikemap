@@ -1,6 +1,6 @@
 /** @vitest-environment jsdom */
 
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import {
   render as renderReact,
   screen,
@@ -11,10 +11,12 @@ import { RidesPanel } from './RidesPanel';
 import { mapSelectionHarness } from '@/test/map-selection';
 import { MAP_EVENTS } from '@/events';
 import {
+  getLayout,
   initLayout,
   setSidebarOpen,
   setRidesPanelOpen,
 } from '@/hooks/useLayout';
+import { resetSheetHistory } from '@/components/sheet/sheet-history';
 
 // Mock useRideRecording hook — rebuilt each test via beforeEach
 function createMockHook() {
@@ -326,5 +328,70 @@ describe('RidesPanel', () => {
     render(<RidesPanel />);
     act(() => setRidesPanelOpen(true));
     expect(screen.getByLabelText('Close rides panel')).toBeInTheDocument();
+  });
+});
+
+describe('RidesPanel on a phone', () => {
+  beforeEach(() => {
+    mockHook = createMockHook();
+    initLayout({ sidebarOpen: false });
+    resetSheetHistory();
+    vi.stubGlobal('innerWidth', 375);
+    vi.stubGlobal('innerHeight', 812);
+    vi.stubGlobal(
+      'ResizeObserver',
+      class ResizeObserver {
+        observe() {}
+        disconnect() {}
+      },
+    );
+  });
+
+  afterEach(async () => {
+    vi.unstubAllGlobals();
+    await act(async () => {
+      await new Promise((resolve) => {
+        setTimeout(resolve, 20);
+      });
+    });
+  });
+
+  it('opens as a bottom sheet led by the record button', () => {
+    render(<RidesPanel />);
+    const sheet = screen.getByRole('dialog', { name: 'My rides' });
+    expect(sheet).toHaveAttribute('inert');
+    openPanel();
+    expect(sheet).not.toHaveAttribute('inert');
+    // The record control sits in the sheet's always-visible top, ahead of
+    // the ride history.
+    const record = screen.getByText('Record a Ride');
+    const history = screen.getByTestId('ride-history');
+    expect(
+      record.compareDocumentPosition(history) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+  });
+
+  it('closes when dismissed from the keyboard', () => {
+    render(<RidesPanel />);
+    openPanel();
+    const handle = screen.getByRole('button', { name: 'Collapse my rides' });
+    // Half → peek → closed.
+    fireEvent.keyDown(handle, { key: 'ArrowDown' });
+    expect(getLayout().ridesPanelOpen).toBe(true);
+    fireEvent.keyDown(handle, { key: 'ArrowDown' });
+    expect(getLayout().ridesPanelOpen).toBe(false);
+  });
+
+  it('closes on the back button', async () => {
+    render(<RidesPanel />);
+    openPanel();
+    await act(async () => {
+      window.history.back();
+      await new Promise((resolve) => {
+        setTimeout(resolve, 20);
+      });
+    });
+    expect(getLayout().ridesPanelOpen).toBe(false);
   });
 });
