@@ -6,8 +6,9 @@ import * as SplashScreen from 'expo-splash-screen';
 
 import App from './App';
 
-// Held until the map's first page is up (MapShell hides it), so a launch
-// goes from the splash to the map without a blank WebView in between.
+// Held until the page says its map is drawn (`page/ready`; MapShell hides
+// it, with a timeout), so a launch goes from the splash to the map without a
+// blank WebView or the page's grey placeholder in between.
 void SplashScreen.preventAutoHideAsync().catch(() => {});
 
 registerRootComponent(App);

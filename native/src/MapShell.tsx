@@ -24,6 +24,7 @@ import type {
   WebViewHttpErrorEvent,
 } from 'react-native-webview/lib/WebViewTypes';
 import { expoBackgroundLocation } from './adapters/background-location';
+import { expoHaptics } from './adapters/haptics';
 import { expoHeading } from './adapters/heading';
 import { rideJournal } from './adapters/journal-files';
 import { lockScreen } from './adapters/lock-screen';
@@ -73,8 +74,10 @@ function initialPageUrl(): string {
   return (link && sitePageForLink(link)) || site.url;
 }
 
-/** The splash screen is held until the first page is up, but never longer
- *  than this: a page that hangs must not look like a frozen app. */
+/** The splash screen is held until the page says its map is drawn
+ *  (`page/ready`), but never longer than this: a slow network, or a page
+ *  saved offline before it learned to say so, must not look like a frozen
+ *  app. */
 const SPLASH_TIMEOUT_MS = 8000;
 
 /**
@@ -101,7 +104,7 @@ type SiteWebView = WebView<object>;
  * are drawn over it. The page keeps its controls clear of them with its
  * `--safe-*` insets (bridge/safe-area.ts says where those come from), and a
  * light scrim under the status bar keeps its dark icons legible over any
- * part of the map.
+ * part of the map. Device checks: README "Edge to edge".
  */
 export function MapShell() {
   const insets = useSafeAreaInsets();
@@ -155,6 +158,7 @@ export function MapShell() {
       keepAwake: expoKeepAwake,
       heading: expoHeading,
       share: expoShare,
+      haptics: expoHaptics,
       recording: {
         journal: rideJournal,
         location: expoBackgroundLocation,
@@ -169,6 +173,9 @@ export function MapShell() {
         );
       },
       log: (message, detail) => console.warn(`[bridge] ${message}`, detail),
+      // Not `onLoadEnd`, which fires over the page's grey "Loading map…"
+      // placeholder, before the map has drawn anything.
+      onPageReady: hideSplash,
     });
     hostRef.current = host;
     // Stored ride fixes stream to the page only while it can run.
@@ -188,6 +195,13 @@ export function MapShell() {
     const timer = setTimeout(hideSplash, SPLASH_TIMEOUT_MS);
     return () => clearTimeout(timer);
   }, []);
+
+  // A failed load never sends `page/ready`, and a page on an engine too old
+  // for the site may never get that far: the error or update screen is what
+  // the rider needs to see.
+  useEffect(() => {
+    if (failure || staleEngine) hideSplash();
+  }, [failure, staleEngine]);
 
   useEffect(() => {
     if (!isLoading) return;
@@ -321,9 +335,9 @@ export function MapShell() {
     [],
   );
 
+  // The splash stays up past this: see `onPageReady`.
   const handleLoadEnd = useCallback(() => {
     setIsLoading(false);
-    hideSplash();
   }, []);
 
   const handleError = useCallback((event: WebViewErrorEvent) => {
@@ -333,7 +347,6 @@ export function MapShell() {
     // itself; on iOS a failed navigation leaves the previous page running.
     if (Platform.OS === 'android') hostRef.current?.pageReloaded();
     setFailure(isOfflineError(Platform.OS, code, domain) ? 'offline' : 'error');
-    hideSplash();
   }, []);
 
   const handleHttpError = useCallback((event: WebViewHttpErrorEvent) => {
@@ -342,6 +355,12 @@ export function MapShell() {
     // forMainFrame), so a failing API call or tile — the trails endpoint's
     // 503 with no database, which the page handles itself — never covers
     // the map. The origin check keeps an off-site page's failure out too.
+    //
+    // Any error document is shown as it is, so lift the splash for it: a
+    // platform page (Vercel's 401 behind deployment protection, a CDN 404)
+    // is not our layout and never sends `page/ready`. Our own 404 does, and
+    // lifting early for it costs nothing.
+    if (event.nativeEvent.statusCode >= 400) hideSplash();
     if (!isSiteUrl(event.nativeEvent.url)) return;
     if (event.nativeEvent.statusCode >= 500) setFailure('error');
   }, []);

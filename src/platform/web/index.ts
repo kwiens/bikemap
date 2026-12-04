@@ -1,6 +1,7 @@
 import { createPositionWatch } from '../position-watch';
 import type { PlatformServices } from '../types';
 import { createWebGeolocation } from './geolocation';
+import { createWebHaptics } from './haptics';
 import { createWebHeading } from './heading';
 import { createWebKeepAwake } from './keep-awake';
 import { createWebRecording } from './recording';
@@ -17,6 +18,7 @@ export function createWebPlatform(): PlatformServices {
     keepAwake: createWebKeepAwake(),
     heading: createWebHeading(),
     share: createWebShare(),
+    haptics: createWebHaptics(),
     recording: createWebRecording(),
     rides: createWebRides(),
   };

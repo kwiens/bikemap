@@ -99,6 +99,7 @@ import {
 } from '@/events';
 import { useMapEvent } from '@/hooks/useMapEvent';
 import { clearMapReady, onMapReady, setMapReady } from '@/utils/map-ready';
+import { announcePageReady } from '@/platform/native/page-ready';
 import { fetchRouteCollection, runtimeRouteIds } from '@/utils/route-source';
 
 // Ride recording is unreachable in embed mode, and its subtree (history, GPX,
@@ -158,6 +159,12 @@ const MapboxMap = memo(function MapboxMap({
   // Set when init throws or the style errors — a token can be present but
   // revoked, which `hasMapboxToken` (a build-time constant) cannot detect.
   const [mapFailed, setMapFailed] = useState(false);
+
+  // MapUnavailable is this page's finished first screen; the app's splash
+  // screen must not wait out its timeout over it.
+  useEffect(() => {
+    if (!hasMapboxToken || mapFailed) announcePageReady();
+  }, [mapFailed]);
 
   // Track markers for attractions and bike resources
   const attractionMarkers = useRef<MarkerManager>(new MarkerManager());
@@ -1055,7 +1062,12 @@ const MapboxMap = memo(function MapboxMap({
                   : routeFeature.layer?.id;
               if (bikeRoutes.some((route) => route.id === routeId)) {
                 e.preventDefault();
-                selectionStore.select({ kind: 'route', routeId });
+                selectionStore.select(
+                  { kind: 'route', routeId },
+                  {
+                    isRiderChoice: true,
+                  },
+                );
                 return;
               }
             }
@@ -1080,7 +1092,12 @@ const MapboxMap = memo(function MapboxMap({
                   : null;
               if (trailName) {
                 e.preventDefault();
-                selectionStore.select({ kind: 'trail', trailName });
+                selectionStore.select(
+                  { kind: 'trail', trailName },
+                  {
+                    isRiderChoice: true,
+                  },
+                );
                 return;
               }
             }
@@ -1158,6 +1175,8 @@ const MapboxMap = memo(function MapboxMap({
           unsubscribeSelection = selectionStore.subscribe(applySelection);
           applySelection();
           setMapReady();
+          // After Mapbox's 'load': the map is drawn, not a grey placeholder.
+          announcePageReady();
           // After the map is up, so it never competes with the first draw.
           saveOfflineCopies(
             activeCityId,

@@ -74,6 +74,8 @@ interface Harness {
     shareFile: ReturnType<typeof vi.fn>;
     shareLink: ReturnType<typeof vi.fn>;
   };
+  haptics: { play: ReturnType<typeof vi.fn> };
+  onPageReady: ReturnType<typeof vi.fn>;
   log: ReturnType<typeof vi.fn>;
 }
 
@@ -113,6 +115,8 @@ function harness(): Harness {
     shareFile: vi.fn(async () => {}),
     shareLink: vi.fn(async () => {}),
   };
+  const haptics = { play: vi.fn(async () => {}) };
+  const onPageReady = vi.fn();
   const log = vi.fn();
   const journal = createRideJournal(memoryJournalStorage());
   const backgroundLocation = {
@@ -126,6 +130,8 @@ function harness(): Harness {
     keepAwake,
     heading,
     share,
+    haptics,
+    onPageReady,
     recording: { journal, location: backgroundLocation },
     rides: createHostRideStore(memoryRideFiles()),
     deliver: (json) => {
@@ -145,6 +151,8 @@ function harness(): Harness {
     keepAwake,
     heading,
     share,
+    haptics,
+    onPageReady,
     log,
   };
 }
@@ -162,6 +170,7 @@ describe('host info', () => {
         share: true,
         backgroundRecording: true,
         rides: true,
+        haptics: true,
       },
     });
   });
@@ -207,6 +216,9 @@ describe('decodeCommand', () => {
       { type: 'heading/requestPermission', requestId: null },
       { type: 'share/link', requestId: 1, url: 42 },
       { type: 'share/file', requestId: 1, filename: 'a.gpx', mimeType: 'x' },
+      { type: 'haptics/play' },
+      { type: 'haptics/play', effect: 'buzz' },
+      { type: 'haptics/play', effect: 7 },
     ]) {
       expect(decodeCommand(command(body)), JSON.stringify(body)).toBeNull();
     }
@@ -234,6 +246,67 @@ describe('decodeCommand', () => {
         content: 'x'.repeat(MAX_SHARED_FILE_CHARS + 1),
       }),
     ).toBeNull();
+  });
+});
+
+describe('page ready', () => {
+  it('tells the app, once per message, and answers nothing', () => {
+    const h = harness();
+    h.host.handleMessage(command({ type: 'page/ready' }));
+    expect(h.onPageReady).toHaveBeenCalledTimes(1);
+    // A reload, or the next page, announces itself again.
+    h.host.pageReloaded();
+    h.host.handleMessage(command({ type: 'page/ready' }));
+    expect(h.onPageReady).toHaveBeenCalledTimes(2);
+    expect(h.delivered).toEqual([]);
+  });
+
+  it('is decoded under the current protocol version', () => {
+    expect(decodeCommand(command({ type: 'page/ready' }))).toEqual({
+      type: 'page/ready',
+    });
+    expect(
+      decodeCommand(JSON.stringify({ source: 'bikemap', type: 'page/ready' })),
+    ).toBeNull();
+  });
+
+  it('is ignored after dispose', () => {
+    const h = harness();
+    h.host.dispose();
+    h.host.handleMessage(command({ type: 'page/ready' }));
+    expect(h.onPageReady).not.toHaveBeenCalled();
+  });
+});
+
+describe('haptics', () => {
+  it('plays each effect the page names, with no reply', async () => {
+    const h = harness();
+    for (const effect of ['selection', 'success', 'warning']) {
+      h.host.handleMessage(command({ type: 'haptics/play', effect }));
+    }
+    await tick();
+    expect(h.haptics.play.mock.calls).toEqual([
+      ['selection'],
+      ['success'],
+      ['warning'],
+    ]);
+    expect(h.delivered).toEqual([]);
+  });
+
+  it('ignores an effect it does not know', () => {
+    const h = harness();
+    h.host.handleMessage(command({ type: 'haptics/play', effect: 'error' }));
+    expect(h.haptics.play).not.toHaveBeenCalled();
+  });
+
+  it('logs a haptic the device could not play, and carries on', async () => {
+    const h = harness();
+    h.haptics.play.mockRejectedValueOnce(new Error('no taptic engine'));
+    h.host.handleMessage(command({ type: 'haptics/play', effect: 'success' }));
+    await tick();
+    expect(h.log).toHaveBeenCalledWith('Haptic failed', expect.any(Error));
+    h.host.handleMessage(command({ type: 'keepAwake/acquire' }));
+    expect(h.keepAwake.activate).toHaveBeenCalled();
   });
 });
 
@@ -748,6 +821,7 @@ describe('ride recording through the host', () => {
       keepAwake: { activate: vi.fn(async () => {}), deactivate: vi.fn() },
       heading: { requestPermission: vi.fn(), watch: vi.fn() },
       share: { shareFile: vi.fn(), shareLink: vi.fn() },
+      haptics: { play: vi.fn(async () => {}) },
       recording: { journal, location: backgroundLocation },
       rides: createHostRideStore(memoryRideFiles()),
       deliver: (json) => delivered.push(JSON.parse(json)),
@@ -883,6 +957,7 @@ describe('saved rides', () => {
       keepAwake: { activate: vi.fn(async () => {}), deactivate: vi.fn() },
       heading: { requestPermission: vi.fn(), watch: vi.fn() },
       share: { shareFile: vi.fn(), shareLink: vi.fn() },
+      haptics: { play: vi.fn(async () => {}) },
       recording: {
         journal: createRideJournal(memoryJournalStorage()),
         location: {

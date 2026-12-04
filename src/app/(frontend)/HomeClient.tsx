@@ -7,6 +7,7 @@ import { PwaInstallPrompt } from '@/components/PwaInstallPrompt';
 import { WelcomeModal } from '@/components/WelcomeModal';
 import { type CityContent, publishCityContent } from '@/data/city-content';
 import { MapSelectionProvider } from '@/components/map-selection';
+import { AWAITS_MAP_PROPS } from '@/components/NativeShellDocument';
 import { useUrlDeepLink } from '@/hooks/useUrlDeepLink';
 
 // Dynamically import the Map component with no SSR since Mapbox requires window
@@ -31,7 +32,10 @@ export default function HomeClient({
   const attractions = isActiveCity ? (content.attractions ?? []) : [];
 
   return (
-    <main className="overflow-hidden fixed inset-0 m-0 p-0">
+    <main
+      className="overflow-hidden fixed inset-0 m-0 p-0"
+      {...AWAITS_MAP_PROPS}
+    >
       <MapSelectionProvider>
         <HomeMap attractions={attractions} />
       </MapSelectionProvider>

@@ -8,6 +8,7 @@
 // cannot drift.
 
 import {
+  HAPTIC_EFFECTS,
   MESSAGE_SOURCE,
   PROTOCOL_VERSION,
   isRecordingId,
@@ -20,6 +21,7 @@ import {
 } from '@bikemap/platform/native/protocol';
 import type {
   ExportFile,
+  HapticEffect,
   PositionError,
   PositionFix,
   PositionOptions,
@@ -71,11 +73,17 @@ export interface ShareAdapter {
   shareLink(url: string): Promise<void>;
 }
 
+export interface HapticsAdapter {
+  /** Rejects when the device cannot play it; the page is never told. */
+  play(effect: HapticEffect): Promise<void>;
+}
+
 export interface BridgeHostOptions {
   location: LocationAdapter;
   keepAwake: KeepAwakeAdapter;
   heading: HeadingAdapter;
   share: ShareAdapter;
+  haptics: HapticsAdapter;
   /** Background ride recording: the journal the location task writes to,
    *  and the task itself. */
   recording: {
@@ -88,6 +96,9 @@ export interface BridgeHostOptions {
   rides: HostRideStore;
   /** Hand one encoded event to the page. */
   deliver: (json: string) => void;
+  /** The page's first screen is drawn (`page/ready`): the app may lift its
+   *  splash screen. Every document sends it once. */
+  onPageReady?: () => void;
   log?: (message: string, detail?: unknown) => void;
 }
 
@@ -116,6 +127,7 @@ export const HOST_INFO: NativeHostInfo = {
     share: true,
     backgroundRecording: true,
     rides: true,
+    haptics: true,
   },
 };
 
@@ -150,7 +162,8 @@ interface Watch {
 }
 
 export function createBridgeHost(options: BridgeHostOptions): BridgeHost {
-  const { location, keepAwake, heading, share, rides, deliver } = options;
+  const { location, keepAwake, heading, share, haptics, rides, deliver } =
+    options;
   const log = options.log ?? (() => {});
 
   const watches = new Map<number, Watch>();
@@ -416,6 +429,14 @@ export function createBridgeHost(options: BridgeHostOptions): BridgeHost {
       case 'share/link':
         answerShare(command.requestId, share.shareLink(command.url));
         return;
+      case 'page/ready':
+        options.onPageReady?.();
+        return;
+      case 'haptics/play':
+        haptics.play(command.effect).catch((error: unknown) => {
+          log('Haptic failed', error);
+        });
+        return;
       case 'recording/start':
       case 'recording/pause':
       case 'recording/resume':
@@ -583,6 +604,13 @@ type DecodedCommand = HostCommand | InvalidRideRequest;
 
 function parseCommand(message: Dict): DecodedCommand | null {
   switch (message.type) {
+    case 'page/ready':
+      return { type: message.type };
+    case 'haptics/play':
+      if (!HAPTIC_EFFECTS.includes(message.effect as HapticEffect)) {
+        return null;
+      }
+      return { type: message.type, effect: message.effect as HapticEffect };
     case 'geolocation/watch': {
       const options = parseOptions(message.options);
       if (!isId(message.watchId) || !options) return null;
