@@ -270,12 +270,24 @@ elements by visible text; DOM ids and data attributes are not exposed on iOS.
 
 Decisions worth knowing before changing `MapShell`:
 
-- **On iOS the WebView is drawn edge to edge**, under the status bar and
-  the home indicator. The page declares `viewport-fit=cover` and pads its
-  controls with `env(safe-area-inset-*)`, so they clear the notch while the
-  map fills the screen. **On Android it is inset by the safe areas**:
-  Android WebViews report those insets inconsistently edge to edge, so
-  going full-bleed there waits on the checks in "Edge to edge" below.
+- **The WebView is drawn edge to edge on both platforms**, under the status
+  bar, the notch or punch-hole, and the navigation bar or home indicator, as
+  a native map app's map is. A light scrim under the status bar keeps its
+  dark icons legible over any part of the map. The page keeps its controls
+  clear with its `--safe-*` insets, which apply on every side only when
+  `<html data-edge-to-edge>` says it is inside the app; a browser or PWA lays
+  out as before. iOS reports the insets through `env(safe-area-inset-*)`.
+  Android WebView does too, but only from version 136 (fullscreen) and 144
+  (any size), and Play updates WebView on its own schedule, so on Android
+  the app also passes the insets from `useSafeAreaInsets()` as CSS
+  properties (`src/bridge/safe-area.ts`), at document start and on every
+  change, and the page takes the larger. Contract:
+  `../docs/guides/native-shell.md` "Safe areas".
+- **On Android the app makes room for the keyboard.** Android 15 enforces
+  edge-to-edge, which turns `adjustResize` into a no-op, and a WebView older
+  than 139 does not shrink its viewport for the keyboard either. `MapShell`
+  ends the WebView above the keyboard (React Native's `keyboardDidShow`
+  height plus the navigation bar) and reports a bottom inset of 0 meanwhile.
 - **A dead web process is replaced, not reloaded.** Both platforms kill a
   backgrounded WebView's process under memory pressure, leaving a blank
   view. `MapShell` remounts the WebView when the app is next active. The
@@ -428,48 +440,42 @@ Check these first, in a preview build with the page open in `chrome://inspect`
 
 ### Edge to edge
 
-iOS draws the WebView edge to edge; Android is still inset by the safe
-areas (see "Decisions" above). On iOS, check 2, 3 and 5 below on an
-iPhone with a notch or Dynamic Island and on one with a home button. On
-Android every check needs a phone before it is turned on, and getting one
-wrong puts the menu and rides buttons where they cannot be tapped. The
-change itself is small: in `MapShell`, use `NO_INSETS` on Android too
-(keep the safe-area padding on the loading and error covers).
+Both platforms draw the WebView edge to edge (see "Decisions" above). On an
+Android emulator (Android 16, WebView 133, gesture and three-button
+navigation, both orientations) everything below has been checked; on
+phones, check it on an iPhone with a notch or Dynamic Island, one with a
+home button, an Android 14 phone (edge to edge by opt-in) and an Android
+15+ one (enforced), and on the newest and oldest System WebView you
+support. Getting it wrong puts the menu and rides buttons where they
+cannot be tapped.
 
-1. **Does the page see the insets?** On Android, in a dev build with that
-   change, log `useSafeAreaInsets()` in `MapShell`, then in the page
-   console:
+1. **Does the page see the insets?** In the page console (Safari's Web
+   Inspector or `chrome://inspect`):
 
    ```js
-   const p = document.createElement('div');
-   p.style.cssText = 'position:fixed;top:env(safe-area-inset-top);left:env(safe-area-inset-left);right:env(safe-area-inset-right);bottom:env(safe-area-inset-bottom)';
-   document.body.append(p);
-   const r = p.getBoundingClientRect();
-   [r.top, innerWidth - r.right, innerHeight - r.bottom, r.left];
+   const s = getComputedStyle(document.documentElement);
+   ['top', 'right', 'bottom', 'left'].map((side) => s.getPropertyValue(`--safe-${side}`));
+   document.documentElement.getAttribute('style'); // Android: what the app passed
    ```
 
-   The four numbers must match the native insets (in CSS pixels): portrait,
+   Each `--safe-*` must match the native insets in CSS pixels: portrait,
    landscape both ways (the camera cutout moves to a side), and back to
-   portrait. On Android check 14 (edge to edge by opt-in) and 15+
-   (enforced), with gesture navigation and with three-button navigation,
-   and on the oldest System WebView you support. Any zero where the native
-   side has a value means the page cannot rely on `env()` there: have the
-   host set `--app-safe-top` (and the others) on `documentElement` from
-   `useSafeAreaInsets()`, in the document-start script and whenever the
-   insets change, and pad with `max(env(safe-area-inset-top),
-   var(--app-safe-top, 0px))` in the dozen places that use `env()` today
-   (`grep -rn safe-area-inset src`).
+   portrait, without a reload. On Android the app's own values
+   (`--native-safe-area-inset-*`) are there whatever the WebView reports;
+   on a WebView 136 or later `env()` reports the same numbers, and the
+   `--safe-*` values must not be their sum.
 2. **Nothing sits under the system bars.** Menu, rides and compass
    buttons, the recording bar, the offline banner and toasts are below the
    status bar and clear of the cutout; the open sidebar's and rides panel's
    headers start below it; the Mapbox logo and attribution, and the phone
    elevation pane, are above the home indicator or gesture bar.
 3. **The status bar stays readable.** `StatusBar style="dark"` is fixed in
-   `App.tsx`. Check its icons over the map, the open sidebar header, and the
-   welcome modal.
-4. **The keyboard.** With the sidebar search focused, the field stays above
-   the keyboard; on Android 15+ edge to edge no longer resizes the window
-   for you.
+   `App.tsx`, over `MapShell`'s light scrim. Check its icons over the map
+   (pale streets and dark forest), the open sidebar header, and the welcome
+   modal's dark backdrop.
+4. **The keyboard.** With the sidebar search focused, the field and the
+   results above the keyboard stay reachable: on Android `MapShell` ends the
+   WebView above the keyboard, and `--safe-bottom` is 0 while it is open.
 5. **No jump.** The splash-to-map handover and a rotation do not shift the
    controls after the first frame.
 

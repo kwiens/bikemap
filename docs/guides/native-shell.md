@@ -72,6 +72,35 @@ An incompatible protocol uses browser services. Presence of the WebView channel
 suppresses installation prompts and service-worker registration even before
 metadata arrives or when the host uses an incompatible protocol.
 
+### Safe areas
+
+A host may draw the WebView edge to edge, under the status bar, the notch and
+the navigation bar or home indicator, as the Expo app does on both platforms.
+The page keeps its controls clear of those through four CSS custom
+properties, `--safe-top`, `--safe-right`, `--safe-bottom` and `--safe-left`
+(`src/app/(frontend)/globals.css`). Components use these, never
+`env(safe-area-inset-*)` directly.
+
+- **`data-edge-to-edge` on `<html>`** tells the page it is under the bars.
+  Without it (a browser, an installed PWA, a host that insets its WebView)
+  only `--safe-top` is non-zero, exactly as `env(safe-area-inset-top)`
+  reports it, so the browser layout is the one it always was. With it, all
+  four sides apply.
+- **`--native-safe-area-inset-<side>`** on `<html>`, in CSS pixels, is the
+  host's own measurement. Each `--safe-*` is the larger of it and `env()`.
+  WKWebView reports `env()` itself, so the iOS host sets only the attribute.
+  Android WebView reports `env()` from version 136 for a fullscreen WebView
+  and from 144 for any WebView ([Chromium's notes](https://chromium.googlesource.com/chromium/src/+/main/android_webview/docs/insets.md));
+  older ones report zero, so the Android host sets all four. Where both are
+  present they describe the same bars, and `max()` never adds them.
+- The host sets both at document start and again whenever the insets
+  change (rotation, a navigation-bar mode change, the keyboard), without a
+  reload. `native/src/bridge/safe-area.ts` builds the script.
+- **The keyboard** is the host's job on Android: under edge-to-edge,
+  `adjustResize` no longer shrinks the window, and WebView before 139 does not
+  shrink its viewport either. The Expo app ends the WebView above the
+  keyboard and reports a bottom inset of 0 while it is open.
+
 ## 2. Channel
 
 **Page → host**: the page calls `window.ReactNativeWebView.postMessage(json)`.

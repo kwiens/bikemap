@@ -324,7 +324,7 @@ export function MapLegendProvider({
       {/* Keep the toggle above the sidebar as it slides closed. */}
       <div
         className={cn(
-          'fixed left-4 top-[calc(1rem+env(safe-area-inset-top))]',
+          'fixed left-[calc(1rem+var(--safe-left))] top-[calc(1rem+var(--safe-top))]',
           ridesPanelOpen ? 'z-900' : 'z-960',
         )}
       >
@@ -409,7 +409,7 @@ export function MapLegendProvider({
             SIDEBAR_COLORS.contentBorder,
           )}
         >
-          <div className="px-4 pb-4 pt-2">
+          <div className="px-4 pb-[calc(1rem+var(--safe-bottom))] pt-2">
             {visibleSection === 'routes' && (
               <>
                 <BikeRoutes
@@ -483,6 +483,6 @@ export function MapLegendProvider({
 }
 
 const sidebarHeaderClass = cn(
-  'flex items-center py-[17px] px-4 pl-[68px] pb-3 border-b pt-[calc(17px+env(safe-area-inset-top))]',
+  'flex items-center py-[17px] px-4 pl-[68px] pb-3 border-b pt-[calc(17px+var(--safe-top))]',
   SIDEBAR_COLORS.header,
 );
