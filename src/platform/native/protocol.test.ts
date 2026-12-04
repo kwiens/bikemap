@@ -176,6 +176,40 @@ describe('native bridge protocol', () => {
       }),
     ).toBe(false);
   });
+  it('treats haptics as an optional capability', () => {
+    const base = { geolocation: true, keepAwake: true, heading: true };
+    for (const capabilities of [
+      base,
+      { ...base, haptics: true },
+      { ...base, haptics: false },
+    ]) {
+      expect(
+        isCompatibleHost({ protocolVersion: PROTOCOL_VERSION, capabilities }),
+      ).toBe(true);
+    }
+    expect(
+      isCompatibleHost({
+        protocolVersion: PROTOCOL_VERSION,
+        capabilities: { ...base, haptics: 1 },
+      }),
+    ).toBe(false);
+  });
+
+  it('encodes the page-ready and haptic commands under the current version', () => {
+    expect(JSON.parse(encodeCommand({ type: 'page/ready' }))).toEqual({
+      source: 'bikemap',
+      v: PROTOCOL_VERSION,
+      type: 'page/ready',
+    });
+    expect(
+      JSON.parse(encodeCommand({ type: 'haptics/play', effect: 'warning' })),
+    ).toEqual({
+      source: 'bikemap',
+      v: PROTOCOL_VERSION,
+      type: 'haptics/play',
+      effect: 'warning',
+    });
+  });
 });
 
 describe('saved rides', () => {

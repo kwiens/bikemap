@@ -10,6 +10,7 @@
  */
 
 import type {
+  HapticEffect,
   PositionError,
   PositionErrorCode,
   PositionFix,
@@ -43,7 +44,24 @@ export interface NativeCapabilities {
    *  for the same reason as `share`: without it the page keeps rides in
    *  IndexedDB only. */
   rides?: boolean;
+  /** The host plays `haptics/play`. Optional for the same reason as `share`:
+   *  without it the page simply plays nothing. */
+  haptics?: boolean;
 }
+
+/**
+ * Why the page wants a haptic, not how it should feel: the host picks the
+ * pattern (docs/guides/native-shell.md, Haptics). The host validates
+ * `haptics/play` against this list; the page never decodes one, so its only
+ * consumer is `native/`, which Knip does not analyse.
+ *
+ * @public
+ */
+export const HAPTIC_EFFECTS: readonly HapticEffect[] = [
+  'selection',
+  'success',
+  'warning',
+];
 
 /**
  * Supplied through injectedJavaScriptObject.bikemap (preferred on Android),
@@ -62,6 +80,12 @@ interface Envelope {
 
 /** Page → host. */
 export type HostCommand =
+  /**
+   * The page's first screen is drawn: the map has rendered, or a page with
+   * no map has mounted. Sent once per document, to any shell (the host may
+   * hold its splash screen until it arrives). No reply.
+   */
+  | { type: 'page/ready' }
   | { type: 'geolocation/watch'; watchId: number; options: PositionOptions }
   | { type: 'geolocation/clearWatch'; watchId: number }
   | {
@@ -82,6 +106,8 @@ export type HostCommand =
       content: string;
     }
   | { type: 'share/link'; requestId: number; url: string }
+  /** Only to a host claiming `haptics`. No reply. */
+  | { type: 'haptics/play'; effect: HapticEffect }
   // Ride recording. Separate from `geolocation/watch`, which the location
   // marker also holds: only these say that a ride is being recorded.
   | {
@@ -623,6 +649,8 @@ export function isCompatibleHost(info: unknown): info is NativeHostInfo {
     (capabilities.backgroundRecording === undefined ||
       typeof capabilities.backgroundRecording === 'boolean') &&
     (capabilities.rides === undefined ||
-      typeof capabilities.rides === 'boolean')
+      typeof capabilities.rides === 'boolean') &&
+    (capabilities.haptics === undefined ||
+      typeof capabilities.haptics === 'boolean')
   );
 }

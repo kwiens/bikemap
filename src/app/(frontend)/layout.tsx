@@ -5,6 +5,7 @@ import './globals.css';
 import './map.css';
 import Script from 'next/script';
 import { FontAwesomeConfig } from '@/components/FontAwesomeConfig';
+import { NativeShellDocument } from '@/components/NativeShellDocument';
 import { siteConfigForHostname } from '@/config/site.config';
 import { getRequestHostname } from '@/utils/request-hostname';
 import { getFrontendThemeCss } from '@/payload/read/theme';
@@ -165,6 +166,7 @@ export default async function RootLayout({
       >
         <FontAwesomeConfig />
         {children}
+        <NativeShellDocument />
         <Analytics />
         <Script src="/register-sw.js" strategy="lazyOnload" />
       </body>

@@ -1,6 +1,7 @@
 import { createPositionWatch } from '../position-watch';
 import type {
   GeolocationService,
+  HapticsService,
   HeadingService,
   KeepAwakeService,
   PlatformServices,
@@ -148,6 +149,18 @@ function createNativeKeepAwake(transport: BridgeTransport): KeepAwakeService {
           }
         }
       };
+    },
+  };
+}
+
+function createNativeHaptics(transport: BridgeTransport): HapticsService {
+  return {
+    play(effect) {
+      try {
+        transport.send({ type: 'haptics/play', effect });
+      } catch {
+        // A haptic is decoration: a closed channel loses it, nothing else.
+      }
     },
   };
 }
@@ -425,6 +438,9 @@ export function createNativePlatform(
       ? createNativeHeading(transport)
       : web.heading,
     share: host.capabilities.share ? createNativeShare(transport) : web.share,
+    haptics: host.capabilities.haptics
+      ? createNativeHaptics(transport)
+      : web.haptics,
     recording: host.capabilities.backgroundRecording
       ? createNativeRecording(transport)
       : web.recording,
