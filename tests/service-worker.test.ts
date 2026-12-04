@@ -216,6 +216,30 @@ describe('service worker: build files', () => {
     expect(worker.network).toHaveBeenCalledOnce();
   });
 
+  it('keeps the chunks a launch uses when new ones fill the cache', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const worker = startWorker();
+    await worker.save('/_next/static/chunks/map.js', 'map');
+    for (let i = 0; i < 398; i++) {
+      await worker.save(`/_next/static/chunks/old-${i}.js`, `${i}`);
+    }
+    // The next launch serves the map's chunk from the cache.
+    vi.advanceTimersByTime(2 * 60 * 1000);
+    const fetchesBefore = worker.network.mock.calls.length;
+    const hit = worker.fetch('/_next/static/chunks/map.js');
+    expect(await (await hit.response)?.text()).toBe('map');
+    await hit.settled();
+    expect(worker.network.mock.calls.length).toBe(fetchesBefore);
+    // Then new chunks push the cache past its limit.
+    await worker.save('/_next/static/chunks/new-1.js', 'new 1');
+    await worker.save('/_next/static/chunks/new-2.js', 'new 2');
+
+    const keys = await worker.keys(ASSET_CACHE);
+    expect(keys).toHaveLength(400);
+    expect(keys).toContain(`${ORIGIN}/_next/static/chunks/map.js`);
+    expect(keys).not.toContain(`${ORIGIN}/_next/static/chunks/old-0.js`);
+  });
+
   it('answers other public files from the cache and refreshes them', async () => {
     const worker = startWorker();
     await worker.save('/icons/icon-192.png', 'old icon');

@@ -60,8 +60,10 @@ export interface RecordingController {
    * was killed. Without background permission nothing could have kept it
    * going, and restarting it now would join two rides across the gap, so it
    * is marked `interrupted` and its fixes wait for the page to collect them
-   * into crash recovery. A recording whose task survived carries on, and a
-   * task running with nothing open is stopped.
+   * into crash recovery. So is one whose task the OS restored at launch
+   * (expo-task-manager re-registers tasks that were running when the
+   * process died). A recording whose task survived in this runtime carries
+   * on, and a task running with nothing open is stopped.
    */
   recover(): Promise<void>;
   /** Wait for queued work; for tests. */
@@ -133,6 +135,20 @@ export function createRecordingController(
     });
   }
 
+  /**
+   * Journal writes are synchronous file operations that throw when storage
+   * fails (a full disk). Commands run inside the WebView's message handler,
+   * where an uncaught error is fatal in a release build: log it instead.
+   * The journal keeps its old state on disk, so nothing is half-applied.
+   */
+  function safely(work: () => void): void {
+    try {
+      work();
+    } catch (error) {
+      log('Recording storage failed', error);
+    }
+  }
+
   function enqueue(work: () => Promise<void>): void {
     queue = queue.then(work).catch((error) => {
       log('Recording command failed', error);
@@ -165,17 +181,30 @@ export function createRecordingController(
     };
   }
 
-  /** Send `fixesAfter(afterSeq)` in batches; returns the last seq sent. */
+  /** Send `fixesAfter(afterSeq)` in batches; returns the last seq sent. A
+   *  batch carries only its first number, so it never spans a hole in the
+   *  numbering (a garbled line the journal skipped on load). */
   function sendFixes(recordingId: string, afterSeq: number): number {
     const fixes = journal.fixesAfter(afterSeq);
-    for (let i = 0; i < fixes.length; i += maxBatchSize) {
-      const batch = fixes.slice(i, i + maxBatchSize);
+    // Bounded by the fixes: each pass sends at least one.
+    let start = 0;
+    while (start < fixes.length) {
+      let end = start + 1;
+      while (
+        end < fixes.length &&
+        end - start < maxBatchSize &&
+        fixes[end].seq === fixes[end - 1].seq + 1
+      ) {
+        end += 1;
+      }
+      const batch = fixes.slice(start, end);
       emit({
         type: 'recording/fixes',
         recordingId,
         firstSeq: batch[0].seq,
         fixes: batch.map((stored) => stored.fix),
       });
+      start = end;
     }
     return fixes.length > 0 ? fixes[fixes.length - 1].seq : afterSeq;
   }
@@ -251,7 +280,7 @@ export function createRecordingController(
       // Any other is one the page has lost track of; it is starting afresh.
       if (stale) {
         log('Discarding an earlier recording', stale.recordingId);
-        journal.close();
+        safely(() => journal.close());
         await stopTask();
       }
 
@@ -273,12 +302,25 @@ export function createRecordingController(
       }
 
       // Open before starting, so a fix the task delivers at once is kept.
-      journal.open(recordingId, startedAt, 'background');
+      try {
+        journal.open(recordingId, startedAt, 'background');
+      } catch (error) {
+        // Nowhere to store fixes: the page records from its own watch.
+        log('Could not open the recording journal', error);
+        safely(() => journal.close(recordingId));
+        if (desired !== recordingId) return answerCancelled();
+        answerTo(generation, {
+          type: 'recording/state',
+          requestId,
+          recording: foregroundSnapshot(recordingId, startedAt),
+        });
+        return;
+      }
       try {
         await location.start();
       } catch (error) {
         log('Background location did not start', error);
-        journal.close(recordingId);
+        safely(() => journal.close(recordingId));
         if (desired !== recordingId) return answerCancelled();
         answerTo(generation, {
           type: 'recording/state',
@@ -288,7 +330,7 @@ export function createRecordingController(
         return;
       }
       if (desired !== recordingId) {
-        journal.close(recordingId);
+        safely(() => journal.close(recordingId));
         await stopTask();
         return answerCancelled();
       }
@@ -310,7 +352,7 @@ export function createRecordingController(
     if (desired === recordingId) desired = null;
     if (attached?.recordingId === recordingId) attached = null;
     // Stop storing at once; the OS call can follow.
-    journal.close(recordingId);
+    safely(() => journal.close(recordingId));
     if (journal.snapshot() === null) clearLockScreen();
     enqueue(async () => {
       // A newer recording's start is queued after this, and starts the
@@ -351,20 +393,26 @@ export function createRecordingController(
           start(command.requestId, command.recordingId, command.startedAt);
           return;
         case 'recording/pause':
-          if (journal.pause(command.recordingId, command.at)) {
-            refreshLockScreen();
-          }
+          safely(() => {
+            if (journal.pause(command.recordingId, command.at)) {
+              refreshLockScreen();
+            }
+          });
           return;
         case 'recording/resume':
-          if (journal.resume(command.recordingId, command.at)) {
-            refreshLockScreen();
-          }
+          safely(() => {
+            if (journal.resume(command.recordingId, command.at)) {
+              refreshLockScreen();
+            }
+          });
           return;
         case 'recording/stop':
           stop(command.recordingId);
           return;
         case 'recording/ack':
-          journal.acknowledge(command.recordingId, command.throughSeq);
+          safely(() =>
+            journal.acknowledge(command.recordingId, command.throughSeq),
+          );
           return;
         case 'recording/sync':
           afterRecovery(() =>
@@ -416,10 +464,13 @@ export function createRecordingController(
         }
         if (open.status === 'interrupted') return clearLockScreen();
         // The process, or the Android foreground service with it, outlived
-        // the screen that started the ride: it is still recording.
-        if (isStarted) return refreshLockScreen();
+        // the screen that started the ride: it is still recording. A task
+        // running for a recording an earlier runtime opened was restored by
+        // the OS at launch, after the process was killed: that ride ended.
+        if (isStarted && journal.isLive()) return refreshLockScreen();
         journal.interrupt();
         clearLockScreen();
+        if (isStarted) await stopTask();
       });
       // `queue` never rejects: enqueue logs and swallows failures.
       recovered = queue;

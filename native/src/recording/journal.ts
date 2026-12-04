@@ -42,6 +42,11 @@ interface JournalState {
    *  Written whenever the state is, never on its own: on load the fixes
    *  after it are folded in again, so it need not keep up with the log. */
   totals: RideTotals;
+  /** The JavaScript runtime that opened it; see `isLive`. */
+  sessionId?: string;
+  /** Timestamp of the newest acknowledged fix: what the log no longer
+   *  holds once the page has acknowledged everything. */
+  lastFixAt?: number;
 }
 
 /**
@@ -63,6 +68,15 @@ type Unsubscribe = () => void;
 
 export interface RideJournal {
   snapshot(): RecordingSnapshot | null;
+  /**
+   * Whether the open recording is still being fed. One this JavaScript
+   * runtime opened is. One an earlier runtime opened is only if its fixes
+   * kept arriving (a headless delivery carried it on) or it is paused:
+   * otherwise its process was killed, and a location task the OS restores
+   * at the next launch would deliver fixes from after the gap, joining two
+   * rides.
+   */
+  isLive(): boolean;
   /** Start a new recording, discarding anything stored for an older one. */
   open(recordingId: string, startedAt: number, mode: RecordingMode): void;
   /** The task is gone (the app was killed): store nothing more, keep what
@@ -105,8 +119,19 @@ export interface RideJournal {
  */
 export const MAX_STORED_FIXES = 100_000;
 
+/**
+ * A recording an earlier runtime opened that has stored nothing for this
+ * long is taken to have ended when that process was killed. Fixes arrive
+ * about once a second while one runs; minutes of silence outside a pause
+ * means nothing was delivering them.
+ */
+export const ABANDONED_AFTER_MS = 5 * 60_000;
+
 interface RideJournalOptions {
   maxStoredFixes?: number;
+  /** Identifies this JavaScript runtime; random unless a test sets it. */
+  sessionId?: string;
+  now?: () => number;
   log?: (message: string, detail?: unknown) => void;
 }
 
@@ -115,6 +140,8 @@ export function createRideJournal(
   options: RideJournalOptions = {},
 ): RideJournal {
   const maxStoredFixes = options.maxStoredFixes ?? MAX_STORED_FIXES;
+  const sessionId = options.sessionId ?? randomSessionId();
+  const now = options.now ?? Date.now;
   const log = options.log ?? (() => {});
   const listeners = new Set<(stored: readonly StoredFix[]) => void>();
 
@@ -176,6 +203,26 @@ export function createRideJournal(
     );
   }
 
+  /** When the recording last showed signs of life, Unix ms. */
+  function lastActivityAt(current: JournalState): number {
+    let at = Math.max(current.startedAt, current.lastFixAt ?? -Infinity);
+    at = Math.max(at, lastTimestamp);
+    for (const pause of current.pauses) {
+      at = Math.max(at, pause.startedAt, pause.endedAt ?? -Infinity);
+    }
+    return at;
+  }
+
+  /** Opened by an earlier runtime and silent for longer than a live
+   *  recording ever is, as of `at`. */
+  function isAbandoned(current: JournalState, at: number): boolean {
+    return (
+      current.sessionId !== sessionId &&
+      current.status === 'recording' &&
+      at - lastActivityAt(current) > ABANDONED_AFTER_MS
+    );
+  }
+
   function reset(): void {
     unacked = [];
     lastSeq = 0;
@@ -197,6 +244,14 @@ export function createRideJournal(
       };
     },
 
+    isLive() {
+      return (
+        state !== null &&
+        state.status !== 'interrupted' &&
+        !isAbandoned(state, now())
+      );
+    },
+
     open(recordingId, startedAt, mode) {
       // The log first: a state file must never describe someone else's fixes.
       storage.replaceFixLines([]);
@@ -209,6 +264,7 @@ export function createRideJournal(
         pauses: [],
         isTruncated: false,
         totals: EMPTY_TOTALS,
+        sessionId,
       };
       reset();
       saveState();
@@ -243,12 +299,25 @@ export function createRideJournal(
 
     append(fixes) {
       if (!state || state.status === 'interrupted') return [];
+      const newest = Math.max(...fixes.map((fix) => fix.timestamp));
+      if (fixes.length > 0 && isAbandoned(state, newest)) {
+        // A task the OS restored after the process that started it was
+        // killed: the ride ended there, and these are from after the gap.
+        state.status = 'interrupted';
+        saveState();
+        return [];
+      }
       const stored: StoredFix[] = [];
+      // Numbered in locals and committed only once the write succeeds: a
+      // failed write must not use up sequence numbers, or the page would
+      // number a later batch wrongly and replays would skip fixes.
+      let nextSeq = lastSeq;
+      let nextTimestamp = lastTimestamp;
       // iOS can hand over a deferred batch; order it before numbering.
       const ordered = [...fixes].sort((a, b) => a.timestamp - b.timestamp);
       for (const fix of ordered) {
         if (fix.timestamp < state.startedAt) continue;
-        if (fix.timestamp <= lastTimestamp) continue;
+        if (fix.timestamp <= nextTimestamp) continue;
         if (isInPause(fix.timestamp)) continue;
         if (unacked.length + stored.length >= maxStoredFixes) {
           if (!state.isTruncated) {
@@ -257,13 +326,15 @@ export function createRideJournal(
           }
           break;
         }
-        lastSeq += 1;
-        lastTimestamp = fix.timestamp;
-        stored.push({ seq: lastSeq, fix });
+        nextSeq += 1;
+        nextTimestamp = fix.timestamp;
+        stored.push({ seq: nextSeq, fix });
       }
       if (stored.length === 0) return stored;
       // On disk before anyone hears about them.
       storage.appendFixLines(stored.map(encodeLine));
+      lastSeq = nextSeq;
+      lastTimestamp = nextTimestamp;
       unacked.push(...stored);
       fold(stored);
       for (const listener of [...listeners]) listener(stored);
@@ -271,9 +342,17 @@ export function createRideJournal(
     },
 
     fixesAfter(seq) {
-      // Sequence numbers are consecutive, so this is an offset.
-      const first = unacked[0]?.seq ?? lastSeq + 1;
-      return unacked.slice(Math.max(0, seq - first + 1));
+      // Searched by number, not taken as an offset: a garbled line skipped
+      // on load leaves a hole in the numbering. Bounded by log2 of the
+      // unacknowledged fixes.
+      let low = 0;
+      let high = unacked.length;
+      while (low < high) {
+        const middle = (low + high) >>> 1;
+        if (unacked[middle].seq <= seq) low = middle + 1;
+        else high = middle;
+      }
+      return unacked.slice(low);
     },
 
     acknowledge(recordingId, throughSeq) {
@@ -281,6 +360,10 @@ export function createRideJournal(
       const through = Math.min(throughSeq, lastSeq);
       if (through <= state.ackedSeq) return;
       state.ackedSeq = through;
+      const newestAcked = unacked
+        .filter((stored) => stored.seq <= through)
+        .pop();
+      if (newestAcked) state.lastFixAt = newestAcked.fix.timestamp;
       // The state first: a log compacted under an older ackedSeq still
       // reads back correctly, and the reverse only keeps extra lines.
       saveState();
@@ -449,5 +532,11 @@ function parseState(json: string | null): JournalState | null {
     // from the fixes still stored. Acknowledged ones are gone, so the
     // distance restarts low; the ride itself is unaffected.
     totals: parseRideTotals(v.totals) ?? EMPTY_TOTALS,
+    ...(typeof v.sessionId === 'string' && { sessionId: v.sessionId }),
+    ...(isFiniteNumber(v.lastFixAt) && { lastFixAt: v.lastFixAt }),
   };
+}
+
+function randomSessionId(): string {
+  return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
 }

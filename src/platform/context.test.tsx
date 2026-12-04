@@ -124,6 +124,30 @@ describe('usePlatform detection', () => {
     }
   });
 
+  it('waits for an announcement once, not on every call', async () => {
+    vi.resetModules();
+    vi.useFakeTimers();
+    try {
+      const { usePlatform } = await import('./context');
+      const { result } = renderHook(() => usePlatform());
+      // An app on another protocol version: inside a shell, never announced.
+      hostWindow.ReactNativeWebView = { postMessage: vi.fn() };
+      hostWindow.__bikemapNative = { protocolVersion: PROTOCOL_VERSION + 1 };
+      const first = result.current.recording.sync();
+      await vi.advanceTimersByTimeAsync(2100);
+      await expect(first).resolves.toBeNull();
+
+      let isSettled = false;
+      void result.current.recording.sync().then(() => {
+        isSettled = true;
+      });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(isSettled).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('asks a host that announces itself late for the saved rides', async () => {
     vi.resetModules();
     vi.useFakeTimers();

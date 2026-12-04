@@ -256,6 +256,57 @@ describe('host ride store', () => {
     expect((await store.load('old'))?.name).toBe('Renamed');
   });
 
+  it('does not let a copy-up bring back a deleted ride', async () => {
+    const files = memoryRideFiles();
+    const store = createHostRideStore(files);
+    await store.save(ride(UUID), false);
+    await store.delete(UUID);
+    // The page's mirror still had it and copied it up.
+    expect(await store.save(ride(UUID), true)).toEqual({ ok: true });
+    expect(await store.list()).toEqual({ rides: [], deletedIds: [UUID] });
+    expect(files.files.has(`ride-${UUID}.json`)).toBe(false);
+  });
+
+  it('finishes a move a crash cut short, instead of deleting the only copy', async () => {
+    const first = memoryRideFiles();
+    const store = createHostRideStore(first);
+    await store.save(ride(UUID), false);
+    await store.save(ride('other'), false);
+    // The move deletes its target before renaming: a crash in between
+    // leaves only the temporary copies.
+    for (const name of [`ride-${UUID}.json`, INDEX_FILE]) {
+      first.files.set(`${name}.tmp`, first.files.get(name) as string);
+      first.files.delete(name);
+    }
+    const reopened = createHostRideStore(first);
+    expect((await reopened.list()).rides.map((r) => r.id).sort()).toEqual([
+      UUID,
+      'other',
+    ]);
+    expect(await reopened.load(UUID)).toEqual(ride(UUID));
+    expect([...first.files.keys()].some((name) => name.endsWith('.tmp'))).toBe(
+      false,
+    );
+  });
+
+  it('keeps its tombstones when the index cannot be read for a moment', async () => {
+    const files = memoryRideFiles();
+    const store = createHostRideStore(files);
+    await store.save(ride(UUID), false);
+    await store.delete(UUID);
+    // The delete's file removal failed: the tombstoned file is still there.
+    await files.write(`ride-${UUID}.json`, JSON.stringify(ride(UUID)));
+    const read = files.read;
+    files.read = async (name) => {
+      if (name === INDEX_FILE) throw new Error('EIO');
+      return read(name);
+    };
+    const reopened = createHostRideStore(files);
+    await expect(reopened.list()).rejects.toThrow('EIO');
+    files.read = read;
+    expect(await reopened.list()).toEqual({ rides: [], deletedIds: [UUID] });
+  });
+
   it('retries opening after the directory could not be read', async () => {
     const files = memoryRideFiles();
     const list = files.list;

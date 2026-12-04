@@ -19,13 +19,32 @@ function journalDirectory(): Directory {
   return directory;
 }
 
+function temporaryFor(target: File): File {
+  return new File(journalDirectory(), `${target.name}.tmp`);
+}
+
 /** Write to a sibling and move it over the original, so a process killed
- *  mid-write leaves the old file whole. */
+ *  mid-write leaves the old file whole. The move is not atomic: with
+ *  `overwrite`, expo-file-system deletes the target before renaming on
+ *  both platforms, so `current` reads the sibling when the target is gone. */
 function replaceAtomically(target: File, content: string): void {
-  const temporary = new File(journalDirectory(), `${target.name}.tmp`);
+  const temporary = temporaryFor(target);
   temporary.create({ overwrite: true });
   temporary.writeSync(content);
   temporary.moveSync(target, { overwrite: true });
+}
+
+/**
+ * The file as last written. A process killed between the move's delete and
+ * its rename leaves only the sibling, which was written in full before the
+ * move began: finish the move. Null when neither exists.
+ */
+function current(target: File): File | null {
+  if (target.exists) return target;
+  const temporary = temporaryFor(target);
+  if (!temporary.exists) return null;
+  temporary.moveSync(target, { overwrite: true });
+  return target;
 }
 
 function fileStorage(): JournalStorage {
@@ -34,31 +53,37 @@ function fileStorage(): JournalStorage {
 
   return {
     readState() {
-      const file = state();
-      return file.exists ? file.textSync() : null;
+      return current(state())?.textSync() ?? null;
     },
     writeState(json) {
       const file = state();
       if (json === null) {
         if (file.exists) file.delete();
+        const temporary = temporaryFor(file);
+        if (temporary.exists) temporary.delete();
         return;
       }
       replaceAtomically(file, json);
     },
     readFixLines() {
-      const file = fixes();
-      if (!file.exists) return [];
+      const file = current(fixes());
+      if (!file) return [];
       return file.textSync().split('\n').filter(Boolean);
     },
     appendFixLines(lines) {
-      const file = fixes();
+      const file = current(fixes()) ?? fixes();
       if (!file.exists) file.create();
-      file.writeSync(`${lines.join('\n')}\n`, { append: true });
+      // Starts on a line of its own: a process killed mid-append leaves a
+      // torn last line, and an append joined to it would be unreadable too.
+      // Reading skips the blank lines this leaves.
+      file.writeSync(`\n${lines.join('\n')}\n`, { append: true });
     },
     replaceFixLines(lines) {
       const file = fixes();
       if (lines.length === 0) {
         if (file.exists) file.delete();
+        const temporary = temporaryFor(file);
+        if (temporary.exists) temporary.delete();
         return;
       }
       replaceAtomically(file, `${lines.join('\n')}\n`);

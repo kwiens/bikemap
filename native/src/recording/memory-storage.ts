@@ -18,8 +18,10 @@ export function memoryJournalStorage(): MemoryJournalStorage {
       files.state = json;
     },
     readFixLines: () => files.fixes.split('\n').filter(Boolean),
+    // As the file storage does: each append starts on a line of its own,
+    // so one after a torn line does not join it.
     appendFixLines: (lines) => {
-      files.fixes += `${lines.join('\n')}\n`;
+      files.fixes += `\n${lines.join('\n')}\n`;
     },
     replaceFixLines: (lines) => {
       files.fixes = lines.length > 0 ? `${lines.join('\n')}\n` : '';

@@ -147,12 +147,14 @@ export function MapShell() {
   // Read once: a quick action is taken from the module when read. Where a
   // (re)mounted WebView starts comes from it; later links navigate the live
   // page instead of changing this: both platforms ignore a `source` equal to
-  // the one they already have, so the same link twice would do nothing.
+  // the one they already have, so the same link twice would do nothing. A
+  // link that arrives with no live page to navigate becomes the start of the
+  // next WebView instead (`openPage` below).
   const [launch] = useState(() => {
     const link = launchLink();
     return { link, startUrl: initialPageUrl(link) };
   });
-  const startUrl = launch.startUrl;
+  const [startUrl, setStartUrl] = useState(launch.startUrl);
   // A file the app was launched with is imported once, however often the
   // effect below runs.
   const isLaunchLinkHandledRef = useRef(false);
@@ -173,6 +175,17 @@ export function MapShell() {
     safeAreaInjectionRef.current = safeAreaInjection;
     webViewRef.current?.injectJavaScript(safeAreaInjection);
   }, [safeAreaInjection]);
+
+  // Read by the link listener, which subscribes once.
+  const canNavigateRef = useRef(false);
+  const isWebProcessDeadRef = useRef(false);
+  // A link that arrived while the web process was dead: where the restart
+  // goes instead of the launch page.
+  const pendingLinkRef = useRef<string | null>(null);
+  useEffect(() => {
+    canNavigateRef.current = !isLoading && !failure && !isWebProcessDead;
+    isWebProcessDeadRef.current = isWebProcessDead;
+  }, [isLoading, failure, isWebProcessDead]);
 
   useEffect(() => {
     const host = createBridgeHost({
@@ -239,7 +252,29 @@ export function MapShell() {
   // open as pages of the site; files opened with or shared to the app go to
   // the host, which hands them to the page. The launch link's page is
   // `initialPageUrl`'s; a file it carried is read here once.
+  //
+  // Only a page that has loaded can be navigated. A dead web process takes
+  // nothing (the restart below starts at the link); a page still loading,
+  // or one behind the error screen, is replaced by a WebView that starts
+  // there. Injecting into either would drop the link.
   useEffect(() => {
+    const openPage = (page: string) => {
+      if (isWebProcessDeadRef.current) {
+        pendingLinkRef.current = page;
+        return;
+      }
+      if (!canNavigateRef.current) {
+        canGoBackRef.current = false;
+        setFailure(null);
+        setIsLoading(true);
+        setStartUrl(page);
+        setWebViewGeneration((generation) => generation + 1);
+        return;
+      }
+      webViewRef.current?.injectJavaScript(
+        `window.location.href = ${JSON.stringify(page)}; true;`,
+      );
+    };
     const importFile = async (uri: string) => {
       const pending = await readIncomingFile(uri, expoFileSource);
       discardInboxCopy(uri);
@@ -253,9 +288,7 @@ export function MapShell() {
       } else if (incoming.kind === 'share') {
         for (const uri of takeSharedFileUris()) void importFile(uri);
       } else if (!isLaunch) {
-        webViewRef.current?.injectJavaScript(
-          `window.location.href = ${JSON.stringify(incoming.url)}; true;`,
-        );
+        openPage(incoming.url);
       }
     };
 
@@ -284,6 +317,9 @@ export function MapShell() {
   useEffect(() => {
     if (!isWebProcessDead) return;
     const restart = () => {
+      const link = pendingLinkRef.current;
+      pendingLinkRef.current = null;
+      if (link) setStartUrl(link);
       // The new WebView starts with no history to go back through.
       canGoBackRef.current = false;
       setIsWebProcessDead(false);

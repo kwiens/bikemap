@@ -48,6 +48,10 @@ describe('toFix', () => {
     expect(toFix(location({ accuracy: -1 })).accuracy).toBe(
       UNKNOWN_ACCURACY_METERS,
     );
+    // Android: a fix with no accuracy reports 0.
+    expect(toFix(location({ accuracy: 0 })).accuracy).toBe(
+      UNKNOWN_ACCURACY_METERS,
+    );
   });
 
   it('drops an altitude iOS has marked invalid', () => {

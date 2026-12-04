@@ -35,7 +35,8 @@ export type RideStoreResult =
 export interface HostRideStore {
   list(): Promise<{ rides: RideSummary[]; deletedIds: string[] }>;
   load(id: string): Promise<RecordedRide | null>;
-  /** `ifAbsent`: succeed without writing when the ride is already stored. */
+  /** `ifAbsent`: succeed without writing when the ride is already stored,
+   *  or was deleted. */
   save(ride: RecordedRide, ifAbsent: boolean): Promise<RideStoreResult>;
   rename(id: string, name: string): Promise<RideStoreResult>;
   /** Deleting a ride this store does not have still records the id: the
@@ -156,7 +157,12 @@ export function createHostRideStore(
     save: (ride, ifAbsent) =>
       serially(async (current) => {
         const existing = current.rides.get(ride.id);
-        if (existing && ifAbsent) return { ok: true };
+        // A copy-up must not bring back a ride the rider deleted: the
+        // tombstone counts as the ride being here, and the next list tells
+        // the page to drop its copy.
+        if (ifAbsent && (existing || current.deleted.has(ride.id))) {
+          return { ok: true };
+        }
         const file = existing?.file ?? fileNameFor(ride.id, current);
         try {
           // A ride saved again after it was deleted: forget the tombstone
@@ -232,7 +238,29 @@ async function openIndex(
   files: RideFiles,
   log: (message: string, detail?: unknown) => void,
 ): Promise<RideIndex> {
-  const index = parseIndex(await files.read(INDEX_FILE).catch(() => null), log);
+  // A write killed between the move's delete and its rename (the move is
+  // not atomic on either platform) leaves only the temporary copy, which
+  // was written in full: finish the move before anything reads the files.
+  // Bounded by the files in the directory.
+  const listed = await files.list();
+  const listedNames = new Set(listed);
+  for (const name of listed) {
+    if (!name.endsWith(TEMPORARY_SUFFIX)) continue;
+    const target = name.slice(0, -TEMPORARY_SUFFIX.length);
+    if (listedNames.has(target)) continue;
+    const content = await files.read(name).catch(() => null);
+    if (content === null) continue;
+    try {
+      await files.write(target, content);
+      listedNames.add(target);
+    } catch (error) {
+      log('Could not restore a ride file', { name, error });
+    }
+  }
+  // A read that fails is not a missing index: rebuilding would write an
+  // index without the tombstones over a good one. Let the open fail, and
+  // the next operation try again.
+  const index = parseIndex(await files.read(INDEX_FILE), log);
   const names = await files.list();
   const present = new Set(names);
   let isChanged = false;
@@ -252,6 +280,7 @@ async function openIndex(
   // read once.
   for (const name of names) {
     if (name.endsWith(TEMPORARY_SUFFIX)) {
+      // Its file exists (restored above if it was missing): a leftover.
       await files.remove(name).catch(() => {});
       continue;
     }

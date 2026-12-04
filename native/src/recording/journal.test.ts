@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import type { PositionFix } from '@bikemap/platform/types';
-import { createRideJournal, shouldKeepRecording } from './journal';
+import {
+  ABANDONED_AFTER_MS,
+  createRideJournal,
+  shouldKeepRecording,
+} from './journal';
 import { memoryJournalStorage } from './memory-storage';
 
 const STARTED_AT = 1_000_000;
@@ -125,6 +129,67 @@ describe('createRideJournal', () => {
     expect(seqs(reopened.fixesAfter(0))).toEqual([1, 2]);
     // The next fix takes the number the torn one never got.
     expect(seqs(reopened.append([fix(STARTED_AT + 3000)]))).toEqual([3]);
+  });
+
+  it('keeps the fix appended after a torn line', () => {
+    const { storage, journal } = openJournal();
+    journal.append([fix(STARTED_AT + 1000), fix(STARTED_AT + 2000)]);
+    storage.files.fixes += '[3,1003000,-85.3';
+
+    const second = createRideJournal(storage);
+    expect(seqs(second.append([fix(STARTED_AT + 3000)]))).toEqual([3]);
+    const third = createRideJournal(storage);
+    expect(seqs(third.fixesAfter(0))).toEqual([1, 2, 3]);
+    expect(seqs(third.append([fix(STARTED_AT + 4000)]))).toEqual([4]);
+  });
+
+  it('uses no sequence numbers on a failed write', () => {
+    const { storage, journal } = openJournal();
+    journal.append([fix(STARTED_AT + 1000)]);
+    const append = storage.appendFixLines;
+    storage.appendFixLines = () => {
+      throw new Error('ENOSPC');
+    };
+    expect(() => journal.append([fix(STARTED_AT + 2000)])).toThrow('ENOSPC');
+    storage.appendFixLines = append;
+    expect(seqs(journal.append([fix(STARTED_AT + 3000)]))).toEqual([2]);
+    expect(seqs(journal.fixesAfter(1))).toEqual([2]);
+  });
+
+  it('finds fixes after a hole in the numbering by number', () => {
+    const { storage, journal } = openJournal();
+    journal.append([1, 2, 3, 4].map((s) => fix(STARTED_AT + s * 1000)));
+    // A garbled line in the middle, skipped on load.
+    const lines = storage.files.fixes.split('\n').filter(Boolean);
+    lines[1] = '[2,garbled';
+    storage.files.fixes = `${lines.join('\n')}\n`;
+    const reopened = createRideJournal(storage);
+    expect(seqs(reopened.fixesAfter(0))).toEqual([1, 3, 4]);
+    expect(seqs(reopened.fixesAfter(1))).toEqual([3, 4]);
+    expect(seqs(reopened.fixesAfter(3))).toEqual([4]);
+    expect(seqs(reopened.fixesAfter(4))).toEqual([]);
+  });
+
+  it('ends a recording an earlier process left silent, rather than join fixes from after the gap', () => {
+    const { storage, journal } = openJournal();
+    journal.append([fix(STARTED_AT + 1000)]);
+    journal.acknowledge('ride-1', 1);
+    // The process was killed; the OS restored the task at a launch an hour
+    // later.
+    const later = STARTED_AT + 60 * 60_000;
+    const reopened = createRideJournal(storage, { now: () => later });
+    expect(reopened.isLive()).toBe(false);
+    expect(reopened.append([fix(later)])).toEqual([]);
+    expect(reopened.snapshot()?.status).toBe('interrupted');
+  });
+
+  it('carries on a recording another process kept feeding', () => {
+    const { storage, journal } = openJournal();
+    journal.append([fix(STARTED_AT + 1000)]);
+    const soon = STARTED_AT + ABANDONED_AFTER_MS - 1000;
+    const headless = createRideJournal(storage, { now: () => soon });
+    expect(headless.isLive()).toBe(true);
+    expect(seqs(headless.append([fix(soon)]))).toEqual([2]);
   });
 
   it('drops acknowledged fixes, and a new process starts after them', () => {

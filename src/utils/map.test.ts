@@ -1644,10 +1644,11 @@ describe('removeStyleOwnedBikeRoutes', () => {
 });
 
 describe('offline basemap', () => {
-  it('draws on the blank offline style when the style request gets no answer', async () => {
+  it('draws on the blank offline style when the style request gets no answer offline', async () => {
     const previousFetch = global.fetch;
     global.fetch = vi.fn().mockRejectedValue(new TypeError('Load failed'));
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    vi.stubGlobal('navigator', { onLine: false });
 
     try {
       await expect(
@@ -1657,6 +1658,27 @@ describe('offline basemap', () => {
         ),
       ).resolves.toEqual(offlineMapStyle());
     } finally {
+      vi.unstubAllGlobals();
+      global.fetch = previousFetch;
+      warn.mockRestore();
+    }
+  });
+
+  it('keeps the configured style when the style request fails while online', async () => {
+    const previousFetch = global.fetch;
+    global.fetch = vi.fn().mockRejectedValue(new TypeError('Load failed'));
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    vi.stubGlobal('navigator', { onLine: true });
+
+    try {
+      await expect(
+        loadOptimizedMapStyle(
+          testProvider('test-token', 'mapbox://styles/example/style'),
+          false,
+        ),
+      ).resolves.toBe('mapbox://styles/example/style');
+    } finally {
+      vi.unstubAllGlobals();
       global.fetch = previousFetch;
       warn.mockRestore();
     }

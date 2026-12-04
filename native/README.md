@@ -662,10 +662,9 @@ iOS only:
 
 - The blue location pill shows while recording in the background, and
   disappears after Finish.
-- If iOS re-registers the task on the next launch after a kill (the
-  location pill appears at launch with a ride open), the ride continues with
-  the killed stretch as a gap instead of going to recovery. Note which one
-  happens; both keep the points.
+- Kill the app mid-ride and reopen it ten minutes later: the ride goes to
+  recovery even if iOS re-registers the task at launch (the location pill
+  appears briefly), and no fixes from after the gap join it.
 - Reboot mid-ride: opening the app afterwards offers the ride for
   recovery.
 

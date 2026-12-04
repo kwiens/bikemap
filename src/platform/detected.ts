@@ -34,6 +34,9 @@ export function createDetectedPlatform(): PlatformServices {
   // app is waiting for the page to take it.
   const fileHandlers = new Set<(file: ImportedFile) => void>();
   let isFileImportStarted = false;
+  // The one wait for a late announcement, shared by every caller: an app
+  // that never announces costs it once, not on every ride list and save.
+  let announcement: Promise<void> | undefined;
 
   function nativeServices(
     host: NonNullable<ReturnType<typeof detectNativeHost>>,
@@ -58,18 +61,24 @@ export function createDetectedPlatform(): PlatformServices {
    *  to announce itself. */
   async function announcedBackend(): Promise<PlatformServices> {
     if (!selected && isInsideNativeShell() && !detectNativeHost()) {
-      // Bounded by HOST_ANNOUNCE_WAIT_MS.
-      for (
-        let waitedMs = 0;
-        waitedMs < HOST_ANNOUNCE_WAIT_MS && !detectNativeHost();
-        waitedMs += HOST_ANNOUNCE_POLL_MS
-      ) {
-        await new Promise<void>((resolve) => {
-          setTimeout(resolve, HOST_ANNOUNCE_POLL_MS);
-        });
-      }
+      announcement ??= waitForAnnouncement();
+      await announcement;
     }
     return available();
+  }
+
+  /** Resolves once the host announces, or after HOST_ANNOUNCE_WAIT_MS. */
+  async function waitForAnnouncement(): Promise<void> {
+    // Bounded by HOST_ANNOUNCE_WAIT_MS.
+    for (
+      let waitedMs = 0;
+      waitedMs < HOST_ANNOUNCE_WAIT_MS && !detectNativeHost();
+      waitedMs += HOST_ANNOUNCE_POLL_MS
+    ) {
+      await new Promise<void>((resolve) => {
+        setTimeout(resolve, HOST_ANNOUNCE_POLL_MS);
+      });
+    }
   }
 
   function select(): PlatformServices {

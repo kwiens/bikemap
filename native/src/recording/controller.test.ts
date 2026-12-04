@@ -9,7 +9,11 @@ import {
   type BackgroundLocationAdapter,
   type RecordingCommand,
 } from './controller';
-import { createRideJournal, type RideJournal } from './journal';
+import {
+  ABANDONED_AFTER_MS,
+  createRideJournal,
+  type RideJournal,
+} from './journal';
 import { memoryJournalStorage } from './memory-storage';
 
 const STARTED_AT = 1_000_000;
@@ -320,9 +324,12 @@ describe('streaming and replay', () => {
     const headless = createRideJournal(first.storage);
     headless.append([4, 5].map((s) => fix(STARTED_AT + s * 1000)));
 
-    // Relaunch: a new journal over the same files, a new controller.
+    // Relaunch moments later: a new journal over the same files, a new
+    // controller.
     const second = harness({
-      journal: createRideJournal(first.storage),
+      journal: createRideJournal(first.storage, {
+        now: () => STARTED_AT + 6000,
+      }),
       isStarted: true,
       maxBatchSize: 2,
     });
@@ -448,11 +455,12 @@ describe('a new ride with an interrupted one still uncollected', () => {
 });
 
 describe('recover', () => {
-  async function openRecording() {
+  /** A recording an earlier runtime opened, read back `afterMs` later. */
+  async function openRecording(afterMs = 1000) {
     const storage = memoryJournalStorage();
     const journal = createRideJournal(storage);
     journal.open('ride-1', STARTED_AT, 'background');
-    return createRideJournal(storage);
+    return createRideJournal(storage, { now: () => STARTED_AT + afterMs });
   }
 
   it('does not restart a recording the app was killed during: it is interrupted, its fixes kept', async () => {
@@ -536,6 +544,59 @@ describe('recover', () => {
     expect(h.journal.snapshot()?.status).toBe('recording');
     expect(h.location.start).not.toHaveBeenCalled();
     expect(h.location.stop).not.toHaveBeenCalled();
+  });
+
+  it('interrupts a recording whose task the OS restored after the process was killed', async () => {
+    // Nothing stored for an hour, yet the task is registered: the OS
+    // re-registered it at this launch.
+    const h = harness({
+      journal: await openRecording(ABANDONED_AFTER_MS + 60 * 60_000),
+      isStarted: true,
+    });
+    await h.controller.recover();
+    expect(h.journal.snapshot()?.status).toBe('interrupted');
+    expect(h.location.stop).toHaveBeenCalledTimes(1);
+  });
+
+  it('never sends a batch across a hole in the numbering', async () => {
+    const storage = memoryJournalStorage();
+    const first = createRideJournal(storage);
+    first.open('ride-1', STARTED_AT, 'background');
+    first.append([1, 2, 3, 4].map((s) => fix(STARTED_AT + s * 1000)));
+    const lines = storage.files.fixes.split('\n').filter(Boolean);
+    lines[1] = '[2,garbled';
+    storage.files.fixes = `${lines.join('\n')}\n`;
+    const h = harness({
+      journal: createRideJournal(storage, { now: () => STARTED_AT + 5000 }),
+      isStarted: true,
+    });
+    await h.controller.recover();
+    h.handle({
+      type: 'recording/replay',
+      requestId: 1,
+      recordingId: 'ride-1',
+      afterSeq: 0,
+    });
+    await tick();
+    expect(h.ofType('recording/fixes').map((b) => b.firstSeq)).toEqual([1, 3]);
+    expect(h.receivedSeqs()).toEqual([1, 3, 4]);
+  });
+
+  it('keeps answering after a journal write fails', async () => {
+    const h = harness();
+    h.start();
+    await h.controller.idle();
+    h.journal.append([fix(STARTED_AT + 1000)]);
+    vi.spyOn(h.journal, 'acknowledge').mockImplementation(() => {
+      throw new Error('ENOSPC');
+    });
+    expect(() =>
+      h.handle({ type: 'recording/ack', recordingId: 'ride-1', throughSeq: 1 }),
+    ).not.toThrow();
+    expect(h.log).toHaveBeenCalledWith(
+      'Recording storage failed',
+      expect.any(Error),
+    );
   });
 
   it('stops a task left running with nothing open', async () => {

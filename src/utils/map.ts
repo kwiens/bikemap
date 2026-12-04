@@ -216,11 +216,20 @@ export async function loadOptimizedMapStyle(
     response = await fetch(apiUrl, { signal });
   } catch (error) {
     if (signal?.aborted) throw error;
-    // No answer at all: the device is offline (or Mapbox unreachable). The
-    // configured style would fail the same way and leave no map at all, so
-    // draw our own trails and routes on a blank one instead.
-    console.warn('Mapbox style unreachable; using the offline style.', error);
-    return offlineMapStyle();
+    // No answer at all. Offline, the configured style would fail the same
+    // way and leave no map at all, so draw our own trails and routes on a
+    // blank one instead. Online it was a blip (a network switch, a DNS
+    // hiccup): nothing would ever swap the blank style back, so let Mapbox
+    // load the configured style with its own retries, as when pruning fails.
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      console.warn('Mapbox style unreachable; using the offline style.', error);
+      return offlineMapStyle();
+    }
+    console.warn(
+      'Mapbox style request failed; using the configured style.',
+      error,
+    );
+    return styleUrl;
   }
 
   try {

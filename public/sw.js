@@ -55,6 +55,14 @@ const CACHE_LIMITS = {
   [PROFILE_CACHE]: 600,
 };
 
+/**
+ * A cache-first entry served from the cache is saved again (moving it to the
+ * end of the eviction order) once it is older than this. Without it, the
+ * build files every launch uses, saved on the first, would be the first to
+ * go when the cache fills; with it, each is rewritten at most once a minute.
+ */
+const REFRESH_ORDER_AFTER_MS = 60 * 1000;
+
 /** The most URLs one `bikemap:save-urls` message may ask for. */
 const MAX_SAVE_URLS = 300;
 
@@ -207,7 +215,12 @@ function pageKey(url) {
 async function respond(event, rule) {
   if (rule.strategy === CACHE_FIRST) {
     const saved = await savedCopy(rule, Infinity);
-    return saved ?? fetchAndSave(event, rule);
+    if (!saved) return fetchAndSave(event, rule);
+    const savedAt = Number(saved.headers.get(SAVED_AT_HEADER));
+    if (!(Date.now() - savedAt <= REFRESH_ORDER_AFTER_MS)) {
+      event.waitUntil(save(rule, saved.clone()).catch(noop));
+    }
+    return saved;
   }
   if (rule.strategy === STALE_WHILE_REVALIDATE) {
     const refresh = fetchAndSave(event, rule);

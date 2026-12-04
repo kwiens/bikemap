@@ -301,7 +301,9 @@ WebView would queue every call) and sends the backlog when the app returns.
 The page applies a fix once per sequence number. A batch that skips numbers
 means one was lost in delivery, and the page asks for a `replay` from the
 last number it applied. A replay may start later than asked when the host
-has already dropped acknowledged fixes. Every ten seconds the page saves a
+has already dropped acknowledged fixes. Batches that skip numbers while a
+replay is running wait for it: the live ones are in the replay too, and the
+page applies whatever the replay did not cover once it answers. Every ten seconds the page saves a
 checkpoint that records the last sequence number it applied, then
 acknowledges that number, so an acknowledged fix is always on disk on one
 side or the other.
@@ -321,7 +323,10 @@ foreground service (Android, with a notification), but nothing relaunches
 an app the OS has killed. So a killed app ends the ride: on the next launch
 the host finds the recording open with its task not running, marks it
 `interrupted` and does not restart it (that would join two rides across the
-gap). The page collects it instead: it replays the stored fixes into its
+gap). The task may be running anyway, because expo-task-manager re-registers
+tasks at launch; a recording an earlier process opened that has stored
+nothing for five minutes outside a pause is treated as ended all the same,
+and fixes from after the gap are not stored. The page collects it instead: it replays the stored fixes into its
 in-progress record, saves that, stops the host, and shows its usual crash
 recovery ("Continue" / "Save it"). If the host cannot answer, or the save
 fails, the host keeps its copy for the next load. A recording whose task is
@@ -421,7 +426,7 @@ from `protocol.ts`.
 |---|---|
 | `{ type: "rides/list", requestId }` | Every ride the host holds, and the ids it has deleted. |
 | `{ type: "rides/load", requestId, rideId }` | One whole ride. |
-| `{ type: "rides/save", requestId, ride, ifAbsent? }` | Store a ride, replacing one with the same id. With `ifAbsent: true` keep the host's copy if it has one (the page sets it when copying up from IndexedDB, so a stale mirror never overwrites a rename). Saving a deleted id forgets the tombstone. |
+| `{ type: "rides/save", requestId, ride, ifAbsent? }` | Store a ride, replacing one with the same id. With `ifAbsent: true` keep the host's copy if it has one (the page sets it when copying up from IndexedDB, so a stale mirror never overwrites a rename). Saving a deleted id forgets the tombstone; with `ifAbsent` a tombstone counts as the ride being there, so a mirror copy never brings back a deleted ride. |
 | `{ type: "rides/rename", requestId, rideId, name }` | Rename a stored ride. |
 | `{ type: "rides/delete", requestId, rideId }` | Delete a ride and record its id as deleted, even when the host never had it: the page may hold a copy it has not sent. |
 
@@ -472,11 +477,14 @@ centimetre, not to the last bit.
 Each write goes to a temporary file that is then moved into place. Opening the
 store makes the index agree with the directory:
 
+- it finishes a move a crash cut short: the move deletes its target before
+  renaming on both platforms, so a lone temporary file is the complete copy;
 - it adopts a ride file written just before a crash;
 - it deletes a tombstoned leftover;
 - it drops an entry whose file is gone;
-- it rebuilds a lost index from the ride files, which loses only the
-  tombstones.
+- it rebuilds a missing or unparseable index from the ride files, which
+  loses only the tombstones. An index that cannot be read (an I/O error)
+  fails the open instead, and the next operation tries again.
 
 These directories are in the rider's device backups on purpose; see
 `native/README.md`, "Saved rides".

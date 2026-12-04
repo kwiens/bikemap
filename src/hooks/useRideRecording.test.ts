@@ -14,6 +14,7 @@ import type {
   RecordingSnapshot,
 } from '@/platform/types';
 import { createWebPlatform } from '@/platform/web';
+import { clearMapReady, setMapReady } from '@/utils/map-ready';
 
 // Mock ride-storage
 vi.mock('@/utils/ride-storage', () => ({
@@ -1350,6 +1351,269 @@ describe('useRideRecording', () => {
       });
       expect(vi.mocked(saveRide).mock.calls[0][0].points).toHaveLength(2);
       expect(rec.service.stop).toHaveBeenCalledWith(RECORDING_ID);
+    });
+
+    it('lets a ride the host kept recording replace one started while the page was still asking', async () => {
+      let answerSync!: (open: RecordingSnapshot | null) => void;
+      const rec = fakeRecording();
+      rec.service.sync.mockReturnValue(
+        new Promise((resolve) => {
+          answerSync = resolve;
+        }),
+      );
+      const { result } = renderWith(rec.service);
+      await settle();
+      // Record, before the host has said what it is recording.
+      act(() => {
+        result.current.startRecording();
+      });
+      await settle();
+      expect(rec.service.start).not.toHaveBeenCalled();
+
+      const t = Date.now();
+      rec.queueReplay({
+        recordingId: 'host-ride',
+        firstSeq: 1,
+        fixes: [hostFix(t - 2000), hostFix(t - 1000)],
+      });
+      answerSync({
+        recordingId: 'host-ride',
+        status: 'recording',
+        mode: 'background',
+        startedAt: t - 60_000,
+        lastSeq: 2,
+        ackedSeq: 0,
+        pauses: [],
+        isTruncated: false,
+      });
+      await settle();
+      expect(rec.service.replay).toHaveBeenCalledWith('host-ride', 0);
+      // The host was never told to discard its ride for the new one.
+      expect(rec.service.start).not.toHaveBeenCalled();
+      expect(result.current.isRecording).toBe(true);
+      expect(result.current.liveDistance).toBe(100);
+
+      await act(async () => {
+        await result.current.stopRecording();
+      });
+      expect(rec.service.stop).toHaveBeenCalledExactlyOnceWith('host-ride');
+      expect(vi.getTimerCount()).toBe(0);
+    });
+
+    it('records a ride started while the page was still asking once the host has nothing open', async () => {
+      let answerSync!: (open: RecordingSnapshot | null) => void;
+      const rec = fakeRecording();
+      rec.service.sync.mockReturnValue(
+        new Promise((resolve) => {
+          answerSync = resolve;
+        }),
+      );
+      const { result } = renderWith(rec.service);
+      await settle();
+      act(() => {
+        result.current.startRecording();
+      });
+      answerSync(null);
+      await settle();
+      expect(rec.service.start).toHaveBeenCalledWith(
+        RECORDING_ID,
+        expect.any(Number),
+      );
+      expect(result.current.isRecording).toBe(true);
+    });
+
+    it('leaves an interrupted ride on the host while a ride started meanwhile records', async () => {
+      let answerSync!: (open: RecordingSnapshot | null) => void;
+      const rec = fakeRecording();
+      rec.service.sync.mockReturnValue(
+        new Promise((resolve) => {
+          answerSync = resolve;
+        }),
+      );
+      const { result } = renderWith(rec.service);
+      await settle();
+      act(() => {
+        result.current.startRecording();
+      });
+      answerSync({
+        recordingId: 'killed-ride',
+        status: 'interrupted',
+        mode: 'background',
+        startedAt: Date.now() - 60_000,
+        lastSeq: 5,
+        ackedSeq: 0,
+        pauses: [],
+        isTruncated: false,
+      });
+      await settle();
+      expect(rec.service.replay).not.toHaveBeenCalled();
+      expect(rec.service.stop).not.toHaveBeenCalled();
+      expect(result.current.isRecording).toBe(true);
+      expect(result.current.hasRecovery).toBe(false);
+    });
+
+    it('saves a continued ride under its new id before the host records it', async () => {
+      const storage = await import('@/utils/ride-storage');
+      const t = Date.now();
+      vi.mocked(storage.loadInProgress).mockResolvedValue({
+        startTime: t - 60_000,
+        points: [hostFix(t - 50_000), hostFix(t - 49_000)],
+        pausedMs: 5_000,
+      });
+      const rec = fakeRecording({ open: null });
+      const { result } = renderWith(rec.service);
+      await settle();
+      await act(async () => {
+        await result.current.continueRide();
+      });
+      await settle();
+      const saves = vi.mocked(storage.saveInProgress);
+      const firstSave = saves.mock.calls[0][0];
+      expect(firstSave).toMatchObject({
+        recordingId: RECORDING_ID,
+        lastAppliedSeq: 0,
+      });
+      expect(firstSave.points).toHaveLength(2);
+      // Paused before, plus the gap since the last point.
+      expect(firstSave.pausedMs).toBeGreaterThanOrEqual(5_000 + 49_000);
+      expect(rec.service.start).toHaveBeenCalledOnce();
+      expect(saves.mock.invocationCallOrder[0]).toBeLessThan(
+        rec.service.start.mock.invocationCallOrder[0],
+      );
+    });
+
+    it('does not let a live batch during a replay skip the fixes the replay brings', async () => {
+      const rec = fakeRecording();
+      const { result } = await startInBackground(rec);
+      const t = Date.now();
+      let finishReplay!: (throughSeq: number) => void;
+      rec.service.replay.mockReturnValue(
+        new Promise((resolve) => {
+          finishReplay = resolve;
+        }),
+      );
+      act(() => {
+        rec.emit({ firstSeq: 1, fixes: [hostFix(t + 1000)] });
+        // 2 and 3 were lost: this asks for a replay.
+        rec.emit({ firstSeq: 4, fixes: [hostFix(t + 4000)] });
+        // A live fix the host sent before it took up the replay.
+        rec.emit({ firstSeq: 5, fixes: [hostFix(t + 5000)] });
+      });
+      expect(rec.service.replay).toHaveBeenCalledWith(RECORDING_ID, 1);
+      await act(async () => {
+        rec.emit({
+          firstSeq: 2,
+          fixes: [2, 3, 4, 5].map((s) => hostFix(t + s * 1000)),
+        });
+        finishReplay(5);
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      expect(result.current.liveDistance).toBe(400);
+    });
+
+    it('applies what a replay could not supply once it ends', async () => {
+      const rec = fakeRecording();
+      const { result } = await startInBackground(rec);
+      const t = Date.now();
+      // The host no longer has 2 and 3: its replay starts at 4.
+      rec.queueReplay({
+        recordingId: RECORDING_ID,
+        firstSeq: 4,
+        fixes: [hostFix(t + 4000), hostFix(t + 5000)],
+      });
+      act(() => {
+        rec.emit({ firstSeq: 1, fixes: [hostFix(t + 1000)] });
+        rec.emit({ firstSeq: 4, fixes: [hostFix(t + 4000)] });
+      });
+      await settle();
+      expect(result.current.liveDistance).toBe(200);
+    });
+
+    it('ends a ride once when GPS fails while Finish waits for the host', async () => {
+      const onNotify = vi.fn();
+      const rec = fakeRecording();
+      const { result } = renderWith(rec.service, onNotify);
+      await settle();
+      act(() => {
+        result.current.startRecording();
+      });
+      await settle();
+      const t = Date.now();
+      act(() => {
+        rec.emit({
+          firstSeq: 1,
+          fixes: [hostFix(t + 1000), hostFix(t + 2000)],
+        });
+      });
+      let finishReplay!: (throughSeq: number) => void;
+      rec.service.replay.mockReturnValue(
+        new Promise((resolve) => {
+          finishReplay = resolve;
+        }),
+      );
+      const stops: Event[] = [];
+      const handler = (event: Event) => stops.push(event);
+      window.addEventListener(MAP_EVENTS.RIDE_RECORDING_STOP, handler);
+      try {
+        let stopping!: ReturnType<typeof result.current.stopRecording>;
+        act(() => {
+          stopping = result.current.stopRecording();
+        });
+        act(() => {
+          errorCallback?.({ code: 1 } as GeolocationPositionError);
+        });
+        await act(async () => {
+          rec.emit({ firstSeq: 3, fixes: [hostFix(t + 3000)] });
+          finishReplay(3);
+          await stopping;
+        });
+        expect(stops).toHaveLength(1);
+        const saved = (await import('@/utils/ride-storage')).saveRide;
+        expect(vi.mocked(saved).mock.calls[0][0].points).toHaveLength(3);
+        expect(onNotify).toHaveBeenCalledWith('Ride saved!');
+      } finally {
+        window.removeEventListener(MAP_EVENTS.RIDE_RECORDING_STOP, handler);
+      }
+    });
+
+    it('draws an adopted ride once the map is ready', async () => {
+      const storage = await import('@/utils/ride-storage');
+      const t = Date.now();
+      vi.mocked(storage.loadInProgress).mockResolvedValue({
+        startTime: t - 60_000,
+        points: [hostFix(t - 50_000), hostFix(t - 49_000)],
+        pausedMs: 0,
+        recordingId: 'host-ride',
+        lastAppliedSeq: 2,
+      });
+      const rec = fakeRecording({
+        open: {
+          recordingId: 'host-ride',
+          status: 'recording',
+          mode: 'background',
+          startedAt: t - 60_000,
+          lastSeq: 2,
+          ackedSeq: 2,
+          pauses: [],
+          isTruncated: false,
+        },
+      });
+      const updates: CustomEvent[] = [];
+      const handler = (event: Event) => updates.push(event as CustomEvent);
+      window.addEventListener(MAP_EVENTS.RIDE_RECORDING_UPDATE, handler);
+      try {
+        renderWith(rec.service);
+        await settle();
+        const drawnBefore = updates.length;
+        act(() => {
+          setMapReady();
+        });
+        expect(updates.length).toBe(drawnBefore + 1);
+        expect(updates.at(-1)?.detail.segments.flat()).toHaveLength(2);
+      } finally {
+        clearMapReady();
+        window.removeEventListener(MAP_EVENTS.RIDE_RECORDING_UPDATE, handler);
+      }
     });
 
     it('on load with nothing open on the host, offers recovery as before', async () => {

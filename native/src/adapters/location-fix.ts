@@ -43,9 +43,16 @@ export function toFix(location: NativeLocation): PositionFix {
     lng: coords.longitude,
     lat: coords.latitude,
     // Unknown horizontal accuracy must not read as a perfect fix: the
-    // recorder only filters fixes it knows to be poor. Finite, because the
-    // bridge is JSON and Infinity would arrive as null.
-    accuracy: nullIfUnknown(coords.accuracy) ?? UNKNOWN_ACCURACY_METERS,
+    // recorder only filters fixes it knows to be poor. iOS says unknown
+    // with a negative value; Android with 0, which expo-location passes on
+    // for a fix that has no accuracy (no real fix is exactly 0 m). Finite,
+    // because the bridge is JSON and Infinity would arrive as null.
+    accuracy:
+      coords.accuracy !== null &&
+      coords.accuracy !== undefined &&
+      coords.accuracy > 0
+        ? coords.accuracy
+        : UNKNOWN_ACCURACY_METERS,
     altitude: isAltitudeInvalid ? null : (coords.altitude ?? null),
     altitudeAccuracy: isAltitudeInvalid
       ? null
