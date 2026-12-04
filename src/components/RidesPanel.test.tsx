@@ -372,14 +372,22 @@ describe('RidesPanel on a phone', () => {
     ).toBeTruthy();
   });
 
-  it('closes when dismissed from the keyboard', () => {
+  it('closes when dismissed from the keyboard', async () => {
     render(<RidesPanel />);
     openPanel();
     const handle = screen.getByRole('button', { name: 'Collapse my rides' });
     // Half → peek → closed.
+    const afterSheetReport = () =>
+      act(async () => {
+        await new Promise((resolve) => {
+          setTimeout(resolve, 20);
+        });
+      });
     fireEvent.keyDown(handle, { key: 'ArrowDown' });
+    await afterSheetReport();
     expect(getLayout().ridesPanelOpen).toBe(true);
     fireEvent.keyDown(handle, { key: 'ArrowDown' });
+    await afterSheetReport();
     expect(getLayout().ridesPanelOpen).toBe(false);
   });
 

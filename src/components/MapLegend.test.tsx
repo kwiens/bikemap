@@ -557,6 +557,14 @@ describe('phone layout', () => {
     });
   });
 
+  async function afterSheetReport() {
+    await act(async () => {
+      await new Promise((resolve) => {
+        setTimeout(resolve, 20);
+      });
+    });
+  }
+
   function renderPhone() {
     return render(
       <MapLegendProvider attractions={[]}>
@@ -573,16 +581,18 @@ describe('phone layout', () => {
     expect(sheet).not.toHaveAttribute('inert');
   });
 
-  it('opens and closes through the layout store from its handle', () => {
+  it('opens and closes through the layout store from its handle', async () => {
     renderPhone();
     const handle = screen.getByRole('button', { name: 'Collapse map menu' });
     fireEvent.click(handle);
+    await afterSheetReport();
     expect(getLayout().sidebarOpen).toBe(false);
     // Still on screen at its peek: it is the home sheet.
     expect(
       screen.getByRole('dialog', { name: 'Map menu' }),
     ).not.toHaveAttribute('inert');
     fireEvent.click(screen.getByRole('button', { name: 'Expand map menu' }));
+    await afterSheetReport();
     expect(getLayout().sidebarOpen).toBe(true);
   });
 

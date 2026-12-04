@@ -1,6 +1,13 @@
 'use client';
 
-import { useState, useEffect, useRef, useCallback, useId } from 'react';
+import {
+  useState,
+  useEffect,
+  useRef,
+  useCallback,
+  useId,
+  useMemo,
+} from 'react';
 import { MAP_EVENTS, dispatchMapEvent } from '@/events';
 import {
   useMapSelection,
@@ -400,74 +407,100 @@ export function MapLegendProvider({
       </div>
     );
 
-  const sections = (
-    <div className="px-4 pb-4 pt-2">
-      {visibleSection === 'routes' && (
-        <>
-          <BikeRoutes
-            selectedRoute={selectedRoute}
-            onRouteSelect={handleRouteSelect}
-            showAllRoutes={isEmbed}
-          />
-
-          {bikeNetworkUrl && (
-            <BikeNetworkLayer
-              isActive={showBikeNetwork}
-              onToggle={toggleBikeNetworkLayer}
+  // The lists don't depend on whether the menu is open, so opening and
+  // closing it (a sheet snap on a phone) re-renders none of them.
+  const sections = useMemo(
+    () => (
+      <div className="px-4 pb-4 pt-2">
+        {visibleSection === 'routes' && (
+          <>
+            <BikeRoutes
+              selectedRoute={selectedRoute}
+              onRouteSelect={handleRouteSelect}
+              showAllRoutes={isEmbed}
             />
-          )}
 
-          <MapLayers
-            hasAttractions={hasAttractions}
-            showAttractions={showAttractions}
-            showBikeResources={showBikeResources}
-            showBikeRentals={showBikeRentals}
-            onToggleAttractions={toggleAttractionLayer}
-            onToggleBikeResources={toggleBikeResourcesLayer}
-            onToggleBikeRentals={toggleBikeRentalsLayer}
-          />
+            {bikeNetworkUrl && (
+              <BikeNetworkLayer
+                isActive={showBikeNetwork}
+                onToggle={toggleBikeNetworkLayer}
+              />
+            )}
 
-          <AttractionsList
-            attractions={attractions}
-            show={showAttractions}
-            onCenterLocation={centerOnLocation}
-          />
-
-          <BikeResourcesList
-            show={showBikeResources}
-            onCenterLocation={centerOnLocation}
-          />
-
-          <BikeRentalList
-            show={showBikeRentals}
-            onCenterLocation={centerOnLocation}
-          />
-        </>
-      )}
-
-      {visibleSection === 'trails' && (
-        <>
-          <MapLayersSection>
-            <ToggleRow
-              icon={faMountain}
-              label="Nationwide trails"
-              isActive={showOsmTrails}
-              onToggle={toggleOsmTrailsLayer}
+            <MapLayers
+              hasAttractions={hasAttractions}
+              showAttractions={showAttractions}
+              showBikeResources={showBikeResources}
+              showBikeRentals={showBikeRentals}
+              onToggleAttractions={toggleAttractionLayer}
+              onToggleBikeResources={toggleBikeResourcesLayer}
+              onToggleBikeRentals={toggleBikeRentalsLayer}
             />
-          </MapLayersSection>
 
-          {getMountainBikeTrails().length > 0 && (
-            <MountainBikeTrails
-              selectedTrail={selectedTrail}
-              onTrailSelect={handleTrailSelect}
-              onAreaSelect={handleAreaSelect}
+            <AttractionsList
+              attractions={attractions}
+              show={showAttractions}
+              onCenterLocation={centerOnLocation}
             />
-          )}
-        </>
-      )}
 
-      {!isEmbed && <InformationSection />}
-    </div>
+            <BikeResourcesList
+              show={showBikeResources}
+              onCenterLocation={centerOnLocation}
+            />
+
+            <BikeRentalList
+              show={showBikeRentals}
+              onCenterLocation={centerOnLocation}
+            />
+          </>
+        )}
+
+        {visibleSection === 'trails' && (
+          <>
+            <MapLayersSection>
+              <ToggleRow
+                icon={faMountain}
+                label="Nationwide trails"
+                isActive={showOsmTrails}
+                onToggle={toggleOsmTrailsLayer}
+              />
+            </MapLayersSection>
+
+            {getMountainBikeTrails().length > 0 && (
+              <MountainBikeTrails
+                selectedTrail={selectedTrail}
+                onTrailSelect={handleTrailSelect}
+                onAreaSelect={handleAreaSelect}
+              />
+            )}
+          </>
+        )}
+
+        {!isEmbed && <InformationSection />}
+      </div>
+    ),
+    [
+      attractions,
+      centerOnLocation,
+      handleAreaSelect,
+      handleRouteSelect,
+      handleTrailSelect,
+      hasAttractions,
+      isEmbed,
+      selectedRoute,
+      selectedTrail,
+      showAttractions,
+      showBikeNetwork,
+      showBikeRentals,
+      showBikeResources,
+      showOsmTrails,
+      toggleAttractionLayer,
+      toggleBikeNetworkLayer,
+      toggleBikeRentalsLayer,
+      toggleBikeResourcesLayer,
+      toggleOsmTrailsLayer,
+      visibleSection,
+    ],
   );
 
   return (

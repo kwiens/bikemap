@@ -81,6 +81,7 @@ export function BottomSheet({
   const metricsRef = useRef<SheetMetrics>(EMPTY_METRICS);
   const dragRef = useRef<DragState | null>(null);
   const frameRef = useRef(0);
+  const reportFrameRef = useRef(0);
   // Rendered state, updated only when the sheet heads to a new snap.
   const [restingAt, setRestingAt] = useState<SheetSnap | 'closed'>('closed');
 
@@ -173,6 +174,25 @@ export function BottomSheet({
     }
   }, [readMetrics, applyMetrics, settle]);
 
+  /**
+   * Go to `target` on the rider's say-so: start the settle now, then tell the
+   * parent a frame later. The parent's answer is a React render of whatever
+   * the sheet holds, which can take a while on a slow phone; the settle is
+   * a compositor animation, so once its first frame is out that render no
+   * longer holds it back, but a render that ran first would.
+   */
+  const requestSnap = useCallback(
+    (target: SheetSnap | 'closed', velocityPxPerMs = 0) => {
+      settle(target, velocityPxPerMs);
+      cancelAnimationFrame(reportFrameRef.current);
+      reportFrameRef.current = requestAnimationFrame(() => {
+        reportFrameRef.current = 0;
+        setTimeout(() => propsRef.current.onSnap(target), 0);
+      });
+    },
+    [settle],
+  );
+
   useLayoutEffect(() => {
     const sheet = sheetRef.current;
     if (!sheet) return;
@@ -195,6 +215,7 @@ export function BottomSheet({
       observer.disconnect();
       window.removeEventListener('resize', measure);
       cancelAnimationFrame(frameRef.current);
+      cancelAnimationFrame(reportFrameRef.current);
       setSheetInset(sheetId, 0);
     };
   }, [measure, sheetId]);
@@ -292,7 +313,7 @@ export function BottomSheet({
       cancelAnimationFrame(frameRef.current);
       frameRef.current = 0;
       delete sheet.dataset.dragging;
-      const { snapPoints, isDismissible, onSnap } = propsRef.current;
+      const { snapPoints, isDismissible } = propsRef.current;
       const metrics = metricsRef.current;
       const points: SnapTarget<SheetSnap | 'closed'>[] = snapPoints.map(
         (name) => ({ name, y: yFor(name, metrics) }),
@@ -303,12 +324,10 @@ export function BottomSheet({
       // The finger may have moved since the last frame was written.
       sheet.style.transform = translate(drag.y);
       const velocity = releaseVelocity(drag.samples, timeMs);
-      const target = resolveSnap(points, drag.y, velocity).name;
-      settle(target, velocity);
-      onSnap(target);
+      requestSnap(resolveSnap(points, drag.y, velocity).name, velocity);
       return true;
     },
-    [settle],
+    [requestSnap],
   );
 
   // Pointer input: the header always, the body while it does not scroll.
@@ -418,12 +437,12 @@ export function BottomSheet({
       const next = index + direction;
       if (next >= ordered.length) return;
       if (next < 0) {
-        if (dismissible) onSnap('closed');
+        if (dismissible) requestSnap('closed');
         return;
       }
-      onSnap(ordered[next]);
+      requestSnap(ordered[next]);
     },
-    [onSnap],
+    [requestSnap],
   );
 
   const handleKeyDown = useCallback(
@@ -447,12 +466,12 @@ export function BottomSheet({
 
   const handleHandleClick = useCallback(() => {
     const ordered = orderedSnaps(propsRef.current.snapPoints);
-    onSnap(
+    requestSnap(
       targetRef.current === ordered[0]
         ? (ordered[1] ?? ordered[0])
         : ordered[0],
     );
-  }, [onSnap]);
+  }, [requestSnap]);
 
   const isAtLowest = restingAt === lowestSnap || restingAt === 'closed';
 

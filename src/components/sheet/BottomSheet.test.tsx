@@ -55,6 +55,15 @@ function Sheet({
   );
 }
 
+/** The sheet tells its parent a frame after it starts moving. */
+async function afterReport() {
+  await act(async () => {
+    await new Promise((resolve) => {
+      setTimeout(resolve, 10);
+    });
+  });
+}
+
 function sheetY(): number {
   return translateYOf(screen.getByRole('dialog').style.transform);
 }
@@ -106,29 +115,36 @@ describe('BottomSheet', () => {
     expect(sheetY()).toBeGreaterThan(800);
   });
 
-  it('reports where a slow drag settles, without re-rendering per move', () => {
+  it('reports where a slow drag settles, without re-rendering per move', async () => {
     const onSnap = vi.fn();
     render(<Sheet snap="half" onSnap={onSnap} />);
     // From half (400) to near full (72 + 0 safe area).
     drag(410, 90, 40);
+    // The settle starts before the parent hears of it.
+    expect(sheetY()).toBe(72);
+    expect(onSnap).not.toHaveBeenCalled();
+    await afterReport();
     expect(onSnap).toHaveBeenCalledWith('full');
   });
 
-  it('moves a flick one snap on even when it barely moved', () => {
+  it('moves a flick one snap on even when it barely moved', async () => {
     const onSnap = vi.fn();
     render(<Sheet snap="half" onSnap={onSnap} />);
     drag(410, 380, 2);
+    await afterReport();
     expect(onSnap).toHaveBeenCalledWith('full');
   });
 
-  it('dismisses below the peek only when dismissible', () => {
+  it('dismisses below the peek only when dismissible', async () => {
     const onSnap = vi.fn();
     const { unmount } = render(<Sheet snap="peek" onSnap={onSnap} />);
     drag(725, 799, 2);
+    await afterReport();
     expect(onSnap).toHaveBeenLastCalledWith('peek');
     unmount();
     render(<Sheet snap="peek" onSnap={onSnap} isDismissible />);
     drag(725, 799, 2);
+    await afterReport();
     expect(onSnap).toHaveBeenLastCalledWith('closed');
   });
 
@@ -157,19 +173,24 @@ describe('BottomSheet', () => {
     expect(onClick).toHaveBeenCalledOnce();
   });
 
-  it('steps between snaps from the keyboard', () => {
+  it('steps between snaps from the keyboard', async () => {
     const onSnap = vi.fn();
     render(<Sheet snap="half" onSnap={onSnap} />);
     const handle = screen.getByRole('button', { name: 'Collapse map menu' });
     expect(handle).toHaveAttribute('aria-expanded', 'true');
     fireEvent.keyDown(handle, { key: 'ArrowUp' });
+    await afterReport();
     expect(onSnap).toHaveBeenLastCalledWith('full');
+    // The parent never moved it, so it is still where it went: full.
     fireEvent.keyDown(handle, { key: 'ArrowDown' });
-    expect(onSnap).toHaveBeenLastCalledWith('peek');
+    await afterReport();
+    expect(onSnap).toHaveBeenLastCalledWith('half');
     fireEvent.keyDown(screen.getByText('Row'), { key: 'Escape' });
+    await afterReport();
     expect(onSnap).toHaveBeenLastCalledWith('peek');
     fireEvent.click(handle);
-    expect(onSnap).toHaveBeenLastCalledWith('peek');
+    await afterReport();
+    expect(onSnap).toHaveBeenLastCalledWith('half');
   });
 
   it('marks the full sheet modal and lets its body scroll', () => {
