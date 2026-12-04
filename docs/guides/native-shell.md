@@ -30,7 +30,7 @@ Use `injectedJavaScriptObject` on the WebView:
       protocolVersion: 1,
       capabilities: {
         geolocation: true, keepAwake: true, heading: true, share: true,
-        backgroundRecording: true, rides: true,
+        backgroundRecording: true, rides: true, fileImport: true,
       },
     },
   }}
@@ -59,9 +59,11 @@ and clipboard sharing, so provide it for a complete WebView integration.
 `backgroundRecording` is optional too (defaults to off): without it the page
 records a ride from its own position watch, as in a browser, and nothing is
 recorded while the page cannot run. `rides` is optional as well: without it
-saved rides stay in the WebView's IndexedDB, as in a browser.
+saved rides stay in the WebView's IndexedDB, as in a browser. `fileImport`
+(optional, off by default) says the host hands the page files the rider
+opened with the app or shared to it; without it nothing arrives.
 
-All three were added to version 1 after its first hosts, as optional capabilities
+All four were added to version 1 after its first hosts, as optional capabilities
 and new message types only, so old apps and new pages (and the reverse) keep
 working with each other: a page only sends `recording/*` to a host that
 claims the capability, a host that does not know a command drops it, and a
@@ -263,6 +265,71 @@ recovery ("Continue" / "Save it"). If the host cannot answer, or the save
 fails, the host keeps its copy for the next load. A recording whose task is
 still running at launch (the process, or Android's foreground service,
 outlived the screen) carries on as before.
+
+### Imported files
+
+Only for a host claiming `fileImport`. A GPX the rider opens with the app
+(Android "Open with", an iOS document) or shares to it (Android's share
+sheet) is read by the host and handed to the page, which shows it as an
+unsaved ride. The page asks for files; the host never pushes one, so a file
+that launched the app simply waits for the page to load.
+
+| Page → host | Meaning |
+|---|---|
+| `{ type: "import/take", requestId }` | Hand over the oldest waiting file. Sent once something on the page listens (`fileImport.onFile`), and after every `import/ready`. |
+
+| Host → page | Meaning |
+|---|---|
+| `{ type: "import/ready" }` | A file is waiting. Carries nothing: a page that is not listening loses nothing. |
+| `{ type: "import/file", requestId, file }` | `file` is `{ name, data }` with the bytes in base64, or null when nothing is waiting (another take had it). |
+| `{ type: "import/failed", requestId, name, reason }` | A file the host would not or could not read: `too-large` or `unreadable`. The bytes never cross the bridge. |
+
+**Bounds.** A file is at most `MAX_IMPORT_BYTES` (5 MiB). The host checks
+the size the provider reports before reading, then reads at most one byte
+past the bound (a provider can under-report), so an oversized file is never
+read into memory. Names are display only, at most 200 characters, with
+control and direction-override characters removed. The page decoder
+(`parseIncomingFile`) checks the base64's shape and length again.
+
+**The host holds files until a page takes them**, across page reloads, at
+most four (the oldest is dropped). Each take hands one over and forgets it;
+if more are waiting the host follows the answer with `import/ready`.
+
+**Never trusted.** The page parses the bytes with `parseGpx`
+(`src/utils/gpx.ts`): XML only, a `<gpx>` root and no DTD; points with a
+latitude or longitude off the globe are dropped; elevations outside
+−500…9000 m and times before 1990 or after tomorrow are ignored; times are
+kept only if every point has one and they never run backwards. A track past
+50,000 points is thinned evenly, keeping each segment's ends. Fewer than two
+usable points is "no track".
+
+**An import is a ride, unsaved.** `rideFromImportedFile`
+(`src/utils/gpx-import.ts`) builds a `RecordedRide` in memory, and the
+selection store shows it like a saved ride (`isImported: true`): the line on
+the map, its stats in My Rides, its climb in the elevation pane. "Save to My
+Rides" stores it through `rides/save` like any other ride; "Discard" drops
+it. A ride rather than a kind of its own because the rider's question is the
+same ("show me this track, keep it if I want it"), and every view, the
+store, the GPX export and the host's validation already speak `RecordedRide`.
+A planned route with no times keeps its distance and climbing and has a
+duration of zero (every point carries the import time); a file with no
+elevations takes them from the cached terrain tiles where they cover it.
+While a ride is recording, a file is turned away with a toast: the map is
+showing the recording.
+
+### Launch actions
+
+The app's home-screen shortcuts open the map with `?action=record` or
+`?action=trails-near-me` (in the Expo app, the links
+`bikechatt:///?action=…`). The page acts on the parameter once and removes
+it from the address (`src/utils/launch-action.ts`), and only inside the
+native shell: a link on the web never starts a recording. `record` takes the
+Record button's own path once the recorder has checked for a ride to adopt
+or recover, so a ride the host is still recording is not started over;
+`trails-near-me` opens the trails list and switches on follow-me as the
+locate button's first tap does. Both ask for location as those controls do,
+and on a phone both close the sidebar, which would otherwise cover the map
+the rider asked to see.
 
 ### Saved rides
 

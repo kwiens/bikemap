@@ -140,6 +140,10 @@ Android SDK). Native builds happen on EAS; see README "Building".
   (pure, tested), files in `src/adapters/ride-files.ts`. Never delete a
   ride file the store cannot parse, and keep `index.json` rebuildable from
   the ride files: it is a cache of them plus the tombstones.
+- **`modules/` is the app's own native code**, autolinked: today only
+  `bikemap-shortcuts` (iOS quick actions, Swift). Nothing here compiles it
+  locally; an EAS iOS build is its check. Keep it to what no Expo or
+  community module does (README "Shortcuts and GPX files" says why).
 - **A new native dependency needs a new build.** JavaScript-only changes can
   ship with `eas update`; anything that changes the native project cannot.
 - Pin exact dependency versions, as the repository root does. Dependabot

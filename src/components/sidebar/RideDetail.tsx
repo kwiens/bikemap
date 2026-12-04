@@ -176,7 +176,11 @@ export function RideDetail({
           <Stat value={formatDistance(stats.distance)} label="Distance" />
           <Stat value={formatDuration(stats.elapsedTime)} label="Time" />
           <Stat value={formatSpeed(stats.avgSpeed)} label="Avg Speed" />
-          <Stat value={formatSpeed(stats.maxSpeed)} label="Max Speed" />
+          {/* An imported GPX carries no speeds, so its maximum is unknown. */}
+          <Stat
+            value={stats.maxSpeed > 0 ? formatSpeed(stats.maxSpeed) : '—'}
+            label="Max Speed"
+          />
           <Stat value={formatElevation(stats.elevationGain)} label="Climbing" />
           <Stat value={formatDuration(stats.movingTime)} label="Moving" />
         </div>

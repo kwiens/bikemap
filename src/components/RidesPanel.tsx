@@ -10,6 +10,7 @@ import {
   getLayout,
   isMobileViewport,
   setRidesPanelOpen,
+  setSidebarOpen,
   toggleRidesPanel,
   useLayout,
 } from '@/hooks/useLayout';
@@ -171,6 +172,8 @@ export function RidesPanel() {
   // kept recording is adopted, not started over.
   useEffect(() => {
     if (!isRestored || !takeLaunchAction('record')) return;
+    // The recording shows on the map, which the sidebar covers on a phone.
+    if (isMobileViewport()) setSidebarOpen(false);
     if (!isRecording) void handleRecordClick();
   }, [handleRecordClick, isRecording, isRestored]);
 

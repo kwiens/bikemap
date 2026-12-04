@@ -77,7 +77,7 @@ describe('readIncomingFile', () => {
     };
     expect(await readIncomingFile(URI, failing)).toEqual({
       kind: 'failed',
-      name: '42',
+      name: 'GPX file',
       reason: 'unreadable',
     });
   });
@@ -93,6 +93,14 @@ describe('readIncomingFile', () => {
   });
 });
 
+it('does not show an opaque content id as a name', async () => {
+  const pending = await readIncomingFile(
+    'content://com.android.externalstorage.documents/document/msf%3A18',
+    source(new Uint8Array([1]), { name: 'msf:18' }),
+  );
+  expect(pending.kind === 'file' && pending.file.name).toBe('GPX file');
+});
+
 describe('displayName', () => {
   it.each([
     ['loop.gpx', 'loop.gpx'],
@@ -101,8 +109,8 @@ describe('displayName', () => {
     ['C:\\\\tracks\\\\loop.gpx', 'loop.gpx'],
     ['evil\u202Expg.exe', 'evilxpg.exe'],
     ['line\nbreak.gpx', 'linebreak.gpx'],
-    ['', 'track.gpx'],
-    ['\u0000\u0001', 'track.gpx'],
+    ['', 'GPX file'],
+    ['\u0000\u0001', 'GPX file'],
   ])('%j → %j', (raw, expected) => {
     expect(displayName(raw)).toBe(expected);
   });

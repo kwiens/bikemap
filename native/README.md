@@ -249,6 +249,9 @@ elements by visible text; DOM ids and data attributes are not exposed on iOS.
 6. Saved rides live in the app, not only in the WebView: `src/rides/store.ts`
    answers `rides/*` and the page keeps IndexedDB as a mirror. See "Saved
    rides" below.
+7. Home-screen shortcuts and GPX files arrive as links, which
+   `incomingLink` (`src/links.ts`) sorts into a page to open, a file to read
+   or an Android share to collect. See "Shortcuts and GPX files" below.
 
 Decisions worth knowing before changing `MapShell`:
 
@@ -335,6 +338,89 @@ anyway. So the app keeps its own copy:
     new store build that has to be checked on devices.
 - **What still loses rides.** Uninstalling the app deletes these files as
   well. Only a server copy would survive that, and there is none.
+
+## Shortcuts and GPX files
+
+**Home-screen shortcuts** (long-press the icon): "Record a ride" and
+"Trails near me", defined once in `shortcuts.json`. Each opens the map with
+`?action=record` or `?action=trails-near-me`, through the link
+`bikechatt:///?action=…` (`shortcutLink`), which the page acts on once
+(`../src/utils/launch-action.ts`, "Launch actions" in
+`../docs/guides/native-shell.md`).
+
+- **Android**: static shortcuts written by `withAndroidShortcuts` in
+  `app.config.ts` (`res/xml/shortcuts.xml`, two vector icons, two labels).
+  Each is a plain VIEW intent for that link, so a cold start reads it with
+  `Linking.getLinkingURL()` and a warm one gets the `url` event: no native
+  code.
+- **iOS**: `UIApplicationShortcutItems` in Info.plist (SF Symbols), and a
+  local module, `modules/bikemap-shortcuts` (Swift, iOS only, autolinked from
+  `modules/`), whose app-delegate subscriber keeps the chosen action until
+  JavaScript takes it (`src/adapters/shortcuts.ts`). A quick action is not
+  a URL on iOS, and under SDK 58's scene life cycle a cold-start one is
+  delivered while React Native is still loading, before any event listener
+  exists. `expo-quick-actions` (6.0.2, the community module) reads only the
+  pre-scene launch options and posts its event to nobody at that point, so
+  it misses cold starts; Expo has no first-party module for this.
+
+**GPX files.** A file the rider opens with the app or shares to it is read
+here, bounded at 5 MiB (`src/import/incoming-file.ts`, over
+`src/adapters/incoming-files.ts`), and held by the bridge host until the page
+takes it (`import/*`). The page parses and validates it and shows it as an
+unsaved ride with "Save to My Rides".
+
+- **Android, "Open with"** (Files, Downloads): a VIEW intent filter on
+  `content:` URIs for the MIME types a GPX arrives with
+  (`GPX_MIME_TYPES`; `application/octet-stream` included, because files
+  saved from the web often carry nothing better, so the app is offered for
+  other binary files too and the page turns those away). `file:` links are
+  refused on Android: from another app they could name this app's own files.
+- **Android, share sheet**: `expo-sharing`'s config plugin (Android only)
+  adds the SEND filter; the app reopens with `bikechatt://expo-sharing`, and
+  `takeSharedFileUris` reads the shared `content:` URIs from the module, then
+  clears them. The module's "resolved" payloads are not used: they copy the
+  whole file to the cache with no size bound.
+- **iOS, Files and the share sheet**: `CFBundleDocumentTypes` for
+  `com.topografix.gpx` (declared under `UTImportedTypeDeclarations`), with
+  `LSSupportsOpeningDocumentsInPlace` false. iOS copies the file into
+  `Documents/Inbox/` and opens the app with its URL; only URLs in that
+  folder are read, and the copy is deleted once read. A document type puts
+  the app in the share sheet's app row without a share extension, which
+  would need an app group, a second target and its own signing.
+
+### Checking shortcuts and GPX files
+
+Verified on the Android emulator (API 36, a release build of the
+`development` variant pointed at the web dev server through `adb reverse`):
+
+- Both shortcuts appear on a long press of the icon, with their icons.
+  "Record a ride" from a cold start opened the map, asked for location, then
+  for notifications (the recording service), and started recording; from a
+  warm start it started a ride without prompts. "Trails near me" cold and
+  warm opened the MTB list, closed the sidebar on the phone layout, and
+  centred the map on the rider; warm, during a ride, the ride carried on
+  (adopted after the page reloaded).
+- A GPX shared from Files: turned away with a toast while a ride was
+  recording; shown after it, with its line, distance and elevation chart,
+  and saved to My Rides (listed with the recorded rides). "Open with" from
+  Files cold and warm: the track opens; a file that is not a GPX gets
+  "… is not a GPX file"; a 6.9 MB file is refused by the app without being
+  read ("… is too large to open (the limit is 5 MB)").
+- Files and Downloads report a `.gpx` as `application/octet-stream`, which
+  is why that type is in `GPX_MIME_TYPES`.
+
+To repeat: `adb push track.gpx /sdcard/Download/`, then share or open it from
+the Files app. `adb shell am start -a android.intent.action.VIEW -d
+'bikechatt-dev:///?action=record' -n com.bikechatt.app.dev/.MainActivity`
+fires the same intent as the shortcut.
+
+**Needs an iPhone** (nothing iOS was run): the quick actions, cold and warm,
+through `modules/bikemap-shortcuts` (the Swift has not been compiled; the
+first EAS iOS build is its first build); "Open in Bike Chatt" from Files and
+the app's place in the share sheet for a `.gpx`, which depend on the
+document type and `UTImportedTypeDeclarations`; that the copy arrives in
+`Documents/Inbox/` (the only `file:` URLs the app reads) and is deleted
+after.
 
 ## First time on a device
 
@@ -515,6 +601,8 @@ style, and no Mapbox-only style features (Standard, imports, slots).
 
 ## Not done yet
 
+- **Shortcuts and GPX files on an iPhone.** See "Checking shortcuts and
+  GPX files" for what has run on Android and what an iPhone has to show.
 - **Saved rides on a device.** The store and the copy-up are unit-tested on
   both sides; nothing has run on a phone (see "First time on a device").
   The moves into place are not fsynced, and power loss right after a write

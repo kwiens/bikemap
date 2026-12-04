@@ -27,7 +27,8 @@ export type PendingImport =
   | { kind: 'file'; file: IncomingFile }
   | { kind: 'failed'; name: string; reason: ImportFailure };
 
-const FALLBACK_NAME = 'track.gpx';
+/** For a file whose name is unknown. */
+const FALLBACK_NAME = 'GPX file';
 
 export async function readIncomingFile(
   uri: string,
@@ -36,7 +37,9 @@ export async function readIncomingFile(
 ): Promise<PendingImport> {
   let name = FALLBACK_NAME;
   try {
-    name = displayName(source.name(uri) ?? lastPathSegment(uri));
+    name = displayName(
+      [source.name(uri), lastPathSegment(uri)].find(hasExtension) ?? '',
+    );
     const size = source.size(uri);
     if (size !== null && size > maxBytes) {
       return { kind: 'failed', name, reason: 'too-large' };
@@ -70,6 +73,15 @@ export function displayName(raw: string): string {
   return name.length > 0 && name.length <= MAX_IMPORT_NAME_LENGTH
     ? name
     : FALLBACK_NAME;
+}
+
+/**
+ * A name with no extension is an id, not a name: a `content:` URI ends in
+ * one (`msf:18`, `document/42`), and expo-file-system names such a file
+ * after its URI rather than the provider's display name.
+ */
+function hasExtension(name: string | null): name is string {
+  return name !== null && /\.[A-Za-z0-9]{1,8}$/.test(name.trim());
 }
 
 function lastPathSegment(uri: string): string {
