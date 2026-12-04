@@ -523,13 +523,15 @@ background) it tries again every 5 s, not on every fix.
 
 ### How it is built
 
-- **Totals.** `src/recording/ride-totals.ts` folds each stored fix into a
-  small `RideTotals` (distance, auto-pause time, the last point) with the
-  page's own rules from `useRideRecording`: the 30 m accuracy limit, a new
-  segment after a 15 s gap, auto-pause after three fixes under 0.5 m/s, and
-  manual pauses from the journal. The page's code cannot be imported (EAS
-  uploads only `native/` and `src/platform/`), so **change both together**.
-  The journal keeps the totals in its state file, written whenever the state
+- **Totals.** `addFix` in `../src/platform/ride-totals.ts` folds each
+  stored fix into a small `RideTotals` (distance, auto-pause time, the last
+  point) with the page's rules: the 30 m accuracy limit, a new segment after
+  a 15 s gap, auto-pause after three fixes under 0.5 m/s, and manual pauses
+  from the journal. It lives in `src/platform/` because that is the web-app
+  directory EAS uploads with the app; the page's `useRideRecording` takes
+  its constants and distance formula from it, and
+  `../src/hooks/useRideRecording.parity.test.ts` runs one ride through both
+  and fails if their distance or riding time differ. The journal keeps the totals in its state file, written whenever the state
   is (every acknowledgement), and on load folds in the fixes stored since,
   so acknowledged fixes can still be dropped and a JavaScript reload loses
   nothing.

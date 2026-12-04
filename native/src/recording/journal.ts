@@ -18,11 +18,11 @@ import type {
 import {
   addFix,
   EMPTY_TOTALS,
-  parseRideTotals,
   rideProgress,
   type RideProgress,
   type RideTotals,
-} from './ride-totals';
+} from '@bikemap/platform/ride-totals';
+import { parseRideTotals } from './totals-file';
 
 export interface StoredFix {
   seq: number;

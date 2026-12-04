@@ -1,9 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import type { PositionFix, RecordingPause } from '@bikemap/platform/types';
+import type { PositionFix, RecordingPause } from './types';
 import {
   addFix,
   EMPTY_TOTALS,
-  parseRideTotals,
   rideProgress,
   type RideTotals,
 } from './ride-totals';
@@ -164,22 +163,5 @@ describe('rideProgress', () => {
       T0 + 30_000,
     );
     expect(progress.elapsedMs).toBe(3000);
-  });
-});
-
-describe('parseRideTotals', () => {
-  it('reads back what it wrote', () => {
-    const totals = fold([fix(1), fix(2, { speed: 0 })]);
-    expect(parseRideTotals(JSON.parse(JSON.stringify(totals)))).toEqual(totals);
-  });
-
-  it('rejects anything malformed', () => {
-    expect(parseRideTotals(undefined)).toBeNull();
-    expect(
-      parseRideTotals({ ...EMPTY_TOTALS, distanceMeters: 'far' }),
-    ).toBeNull();
-    expect(
-      parseRideTotals({ ...EMPTY_TOTALS, lastPoint: { lat: 1 } }),
-    ).toBeNull();
   });
 });

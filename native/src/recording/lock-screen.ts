@@ -8,7 +8,11 @@
 // when that start time moves (a pause begins or ends) or the distance
 // changes, and the distance can wait a few seconds.
 
-import type { RideProgress, RideProgressStatus } from './ride-totals';
+import {
+  METERS_PER_MILE,
+  type RideProgress,
+  type RideProgressStatus,
+} from '@bikemap/platform/ride-totals';
 
 /** Distance changes are shown at most this often. A pause or a resume is
  *  shown at once. */
@@ -24,8 +28,6 @@ export const LOCK_SCREEN_STALE_MS = 3 * LOCK_SCREEN_HEARTBEAT_MS;
  *  no Live Activity to start from the background), wait this long before
  *  trying again with the same status, rather than on every fix. */
 export const LOCK_SCREEN_RETRY_MS = 5000;
-
-const METERS_PER_MILE = 1609.344;
 
 export interface LockScreenRide {
   status: RideProgressStatus;
@@ -45,7 +47,7 @@ export function lockScreenRide(
     status: progress.status,
     clockStartedAt: now - progress.elapsedMs,
     elapsedText: formatElapsed(progress.elapsedMs),
-    // Miles, as the page shows them (src/utils/format.ts).
+    // Miles, as the page shows them (`formatDistance`, src/utils/format.ts).
     distanceText: `${(progress.distanceMeters / METERS_PER_MILE).toFixed(1)} mi`,
   };
 }

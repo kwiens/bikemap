@@ -137,10 +137,10 @@ Android SDK). Native builds happen on EAS; see README "Building".
   same reason. Logic lives in `src/recording/` (pure, tested); Expo calls in
   the adapters.
 - **The lock screen reads the journal, never the page.** Riding time and
-  distance (`src/recording/ride-totals.ts`) follow the page's rules in
-  `useRideRecording` (accuracy limit, segment gap, auto-pause), copied
-  because EAS uploads no other web-app code: change both together. The
-  location task refreshes the lock screen after storing fixes; that is the
+  distance come from `addFix` / `rideProgress` in
+  `../src/platform/ride-totals.ts`, shared with the page; a change to the
+  page's recording rules must keep `useRideRecording.parity.test.ts` (run
+  from the repository root) passing. The location task refreshes the lock screen after storing fixes; that is the
   one thing it does besides storing. The Android display only rewrites the
   foreground service's own notification (`modules/ride-notification`) and
   must never post one of its own. The iOS Live Activity layout is a
@@ -148,6 +148,11 @@ Android SDK). Native builds happen on EAS; see README "Building".
   `@expo/ui/swift-ui` and its props, nothing else from its file. Keep the
   platform files `lock-screen-display.tsx` / `.ios.tsx`: a `.ts` default
   would shadow the iOS file in Metro. README "Lock screen while recording".
+- **After an Expo SDK upgrade, check the Android recording notification on
+  a device.** `modules/ride-notification` finds it through expo-location
+  internals that are not API: its channel id (`<app>:<task name>`) and
+  `FLAG_FOREGROUND_SERVICE`. If they change, `update` returns false and the
+  lock screen silently shows the stock text; recording is unaffected.
 - **The app is the store of record for saved rides** once it claims
   `rides`; IndexedDB is the page's mirror. Logic in `src/rides/store.ts`
   (pure, tested), files in `src/adapters/ride-files.ts`. Never delete a

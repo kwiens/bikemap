@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { RideProgress } from './ride-totals';
+import type { RideProgress } from '@bikemap/platform/ride-totals';
 import {
   createLockScreen,
   formatElapsed,

@@ -1,29 +1,30 @@
-// Elapsed time and distance of a background recording, from the journal's
-// own fixes, for the lock screen: the page may be asleep, so the host keeps
-// its own count.
+// The rules that turn GPS fixes into a ride's distance and riding time,
+// shared by the page and the Expo app. The page applies them to every fix in
+// `useRideRecording`; the app folds the fixes it records in the background
+// into `RideTotals` (`addFix`) to show time and distance on the lock screen
+// while the page is asleep. Both must show the rider the same numbers.
 //
-// It must agree with the numbers the page shows when the rider opens the
-// app, so it follows the page's rules in `applyFix` and `passesAutoPause`
-// (src/hooks/useRideRecording.ts) and their constants. The page's code is
-// not shared because EAS uploads only `native/` and `src/platform/`
-// (`/.easignore`). Change both together.
+// Here, in `src/platform/`, because it is the one web-app directory the Expo
+// build receives (`/.easignore`, the `@bikemap/platform` alias). Pure, no
+// imports beyond the platform types.
 //
-// Pure and incremental: each fix folds into a small `RideTotals`, which the
-// journal stores in its state file, so a ride of any length costs the same
-// and its acknowledged fixes can be dropped.
+// `useRideRecording` takes the constants and the distance formula from this
+// file but keeps its own step-by-step version of the rules, interleaved with
+// drawing, elevation and checkpoints. `useRideRecording.parity.test.ts` runs
+// the same fixes through both and must agree.
 
-import type { PositionFix, RecordingPause } from '@bikemap/platform/types';
+import type { PositionFix, RecordingPause } from './types';
 
-/** Distance counts only between fixes better than this (the page's
- *  `MAX_ACCURACY_M`). */
+/** Distance counts only between fixes better than this. */
 export const MAX_ACCURACY_METERS = 30;
-/** A longer silence starts a new segment, whose first step adds no distance
- *  (the page's `BACKGROUND_GAP_THRESHOLD_MS`). */
+/** A longer silence between fixes starts a new segment, whose first step
+ *  adds no distance: the app was likely in the background. */
 export const SEGMENT_GAP_MS = 15_000;
-/** Slower than this counts as stopped (the page's `AUTO_PAUSE_SPEED`). */
+/** Slower than this counts as stopped (~1.1 mph). */
 export const AUTO_PAUSE_SPEED_MPS = 0.5;
-/** Stopped fixes in a row before the ride auto-pauses (`AUTO_PAUSE_COUNT`). */
+/** Stopped fixes in a row before the ride auto-pauses. */
 export const AUTO_PAUSE_FIX_COUNT = 3;
+export const METERS_PER_MILE = 1609.344;
 
 interface TrackPoint {
   lat: number;
@@ -191,8 +192,8 @@ function firstPauseBetween(
 
 const EARTH_RADIUS_METERS = 6_371_000;
 
-/** The page's `haversineDistance`. */
-function haversineMeters(
+/** Great-circle distance between two points. */
+export function haversineMeters(
   a: { lat: number; lng: number },
   b: { lat: number; lng: number },
 ): number {
@@ -207,55 +208,4 @@ function haversineMeters(
         Math.sin(dLng / 2) ** 2,
   );
   return EARTH_RADIUS_METERS * 2 * Math.atan2(Math.sqrt(h), Math.sqrt(1 - h));
-}
-
-// ---------------------------------------------------------------------------
-// Stored in the journal's state file; read back defensively.
-
-function isFiniteNumber(value: unknown): value is number {
-  return typeof value === 'number' && Number.isFinite(value);
-}
-
-function parseTrackPoint(value: unknown): TrackPoint | null | undefined {
-  if (value === null) return null;
-  if (typeof value !== 'object') return undefined;
-  const { lat, lng, accuracy, timestamp } = value as Record<string, unknown>;
-  if (
-    !isFiniteNumber(lat) ||
-    !isFiniteNumber(lng) ||
-    !isFiniteNumber(accuracy) ||
-    !isFiniteNumber(timestamp)
-  ) {
-    return undefined;
-  }
-  return { lat, lng, accuracy, timestamp };
-}
-
-/** Totals read back from storage, or null when they are not valid. */
-export function parseRideTotals(value: unknown): RideTotals | null {
-  if (typeof value !== 'object' || value === null) return null;
-  const v = value as Record<string, unknown>;
-  const lastPoint = parseTrackPoint(v.lastPoint);
-  if (
-    !isFiniteNumber(v.throughSeq) ||
-    !isFiniteNumber(v.distanceMeters) ||
-    !isFiniteNumber(v.autoPausedMs) ||
-    !(v.autoPauseStartedAt === null || isFiniteNumber(v.autoPauseStartedAt)) ||
-    !isFiniteNumber(v.stoppedFixCount) ||
-    lastPoint === undefined ||
-    !(v.lastFixAt === null || isFiniteNumber(v.lastFixAt)) ||
-    typeof v.isSegmentBreak !== 'boolean'
-  ) {
-    return null;
-  }
-  return {
-    throughSeq: v.throughSeq,
-    distanceMeters: v.distanceMeters,
-    autoPausedMs: v.autoPausedMs,
-    autoPauseStartedAt: v.autoPauseStartedAt,
-    stoppedFixCount: v.stoppedFixCount,
-    lastPoint,
-    lastFixAt: v.lastFixAt,
-    isSegmentBreak: v.isSegmentBreak,
-  };
 }
