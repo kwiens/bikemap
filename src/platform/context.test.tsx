@@ -124,6 +124,51 @@ describe('usePlatform detection', () => {
     }
   });
 
+  it('asks a host that announces itself late for the saved rides', async () => {
+    vi.resetModules();
+    vi.useFakeTimers();
+    try {
+      const { usePlatform } = await import('./context');
+      const { result } = renderHook(() => usePlatform());
+      const postMessage = vi.fn();
+      hostWindow.ReactNativeWebView = { postMessage };
+      const listing = result.current.rides.list();
+
+      await vi.advanceTimersByTimeAsync(200);
+      expect(postMessage).not.toHaveBeenCalled();
+      hostWindow.__bikemapNative = {
+        protocolVersion: PROTOCOL_VERSION,
+        capabilities: {
+          geolocation: true,
+          keepAwake: true,
+          heading: true,
+          rides: true,
+        },
+      };
+      await vi.advanceTimersByTimeAsync(100);
+      const sent = JSON.parse(postMessage.mock.calls[0][0]);
+      expect(sent.type).toBe('rides/list');
+      const receive = hostWindow.__bikemapNative.receive as (
+        data: string,
+      ) => void;
+      receive(
+        JSON.stringify({
+          source: 'bikemap',
+          v: PROTOCOL_VERSION,
+          type: 'rides/listed',
+          requestId: sent.requestId,
+          rides: [],
+          deletedIds: [],
+        }),
+      );
+      await vi.advanceTimersByTimeAsync(0);
+      // jsdom has no IndexedDB, so the mirror reads as empty.
+      await expect(listing).resolves.toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('keeps a running browser session on the same backend after a late announcement', async () => {
     vi.resetModules();
     const watchPosition = vi.fn(() => 42);

@@ -191,6 +191,77 @@ export interface RecordingService {
   onFixes(handler: (batch: RecordedFixBatch) => void): Unsubscribe;
 }
 
+// ---------------------------------------------------------------------------
+// Saved rides. The shapes live here, not in src/data, because the native host
+// stores them and may import nothing from the web app but src/platform.
+
+/** A track point as saved: accuracy and speed are dropped once the ride's
+ *  stats are computed. */
+export interface StoredRidePoint {
+  lng: number;
+  lat: number;
+  altitude: number | null;
+  /** Unix ms. */
+  timestamp: number;
+  /** The point follows a pause or recovery gap. */
+  segmentStart?: boolean;
+}
+
+export interface RideStats {
+  distance: number; // meters
+  elapsedTime: number; // ms
+  movingTime: number; // ms (excluding stops)
+  avgSpeed: number; // m/s (distance / movingTime)
+  maxSpeed: number; // m/s
+  elevationGain: number; // meters
+  elevationLoss: number; // meters
+  elevationMin: number; // meters
+  elevationMax: number; // meters
+}
+
+export interface RecordedRide {
+  id: string;
+  name: string;
+  startTime: number; // Unix ms
+  endTime: number; // Unix ms
+  points: StoredRidePoint[];
+  stats: RideStats;
+  bounds: [number, number, number, number]; // [swLng, swLat, neLng, neLat]
+}
+
+export interface RideSummary {
+  id: string;
+  name: string;
+  startTime: number;
+  stats: RideStats;
+}
+
+export interface RideStorageUsage {
+  usedKB: number;
+  totalKB: number;
+}
+
+/**
+ * Where saved rides live. In a browser that is IndexedDB. Inside an app that
+ * claims the `rides` capability it is the app's own storage, with IndexedDB
+ * kept as a mirror: a fallback when the host does not answer, and the
+ * source of the one-time copy of rides saved before the app could hold them.
+ */
+export interface RideStoreService {
+  /** Newest first. */
+  list(): Promise<RideSummary[]>;
+  load(id: string): Promise<RecordedRide | null>;
+  /** Rejects only when the ride could be kept nowhere. */
+  save(ride: RecordedRide): Promise<void>;
+  /** Rejects when the rename did not reach the store of record. A ride that
+   *  does not exist is not an error. */
+  rename(id: string, name: string): Promise<void>;
+  /** Rejects when the delete did not reach the store of record. */
+  delete(id: string): Promise<void>;
+  /** Space used against the quota, or null when there is no quota to show. */
+  usage(): Promise<RideStorageUsage | null>;
+}
+
 export interface PlatformServices {
   /** Which side fulfils the services. UI may differ (e.g. no install prompt
    *  inside the native shell). */
@@ -201,4 +272,5 @@ export interface PlatformServices {
   heading: HeadingService;
   share: ShareService;
   recording: RecordingService;
+  rides: RideStoreService;
 }

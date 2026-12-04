@@ -15,6 +15,8 @@ import {
 } from './host';
 import { createRideJournal } from '../recording/journal';
 import { memoryJournalStorage } from '../recording/memory-storage';
+import { memoryRideFiles } from '../rides/memory-files';
+import { createHostRideStore, type HostRideStore } from '../rides/store';
 
 function fix(timestamp: number, lng = -85.31): PositionFix {
   return {
@@ -125,6 +127,7 @@ function harness(): Harness {
     heading,
     share,
     recording: { journal, location: backgroundLocation },
+    rides: createHostRideStore(memoryRideFiles()),
     deliver: (json) => {
       deliveredJson.push(json);
       delivered.push(JSON.parse(json));
@@ -158,6 +161,7 @@ describe('host info', () => {
         heading: true,
         share: true,
         backgroundRecording: true,
+        rides: true,
       },
     });
   });
@@ -745,6 +749,7 @@ describe('ride recording through the host', () => {
       heading: { requestPermission: vi.fn(), watch: vi.fn() },
       share: { shareFile: vi.fn(), shareLink: vi.fn() },
       recording: { journal, location: backgroundLocation },
+      rides: createHostRideStore(memoryRideFiles()),
       deliver: (json) => delivered.push(JSON.parse(json)),
     });
     return { host, journal, backgroundLocation, delivered };
@@ -840,5 +845,195 @@ describe('ride recording through the host', () => {
       'recording/state',
       'recording/fixes',
     ]);
+  });
+});
+
+describe('saved rides', () => {
+  const RIDE = {
+    id: 'ride-1',
+    name: 'Riverwalk',
+    startTime: 1000,
+    endTime: 2000,
+    points: [
+      { lng: -85.3, lat: 35.0, altitude: 200, timestamp: 1000 },
+      { lng: -85.31, lat: 35.01, altitude: null, timestamp: 2000 },
+    ],
+    stats: {
+      distance: 1500,
+      elapsedTime: 1000,
+      movingTime: 900,
+      avgSpeed: 1.6,
+      maxSpeed: 4,
+      elevationGain: 10,
+      elevationLoss: 2,
+      elevationMin: 190,
+      elevationMax: 210,
+    },
+    bounds: [-85.31, 35, -85.3, 35.01],
+  };
+
+  function ridesHost(
+    rides: HostRideStore = createHostRideStore(memoryRideFiles()),
+  ) {
+    const delivered: Record<string, unknown>[] = [];
+    const deliveredJson: string[] = [];
+    const log = vi.fn();
+    const host = createBridgeHost({
+      location: { watch: vi.fn(), getCurrent: vi.fn() },
+      keepAwake: { activate: vi.fn(async () => {}), deactivate: vi.fn() },
+      heading: { requestPermission: vi.fn(), watch: vi.fn() },
+      share: { shareFile: vi.fn(), shareLink: vi.fn() },
+      recording: {
+        journal: createRideJournal(memoryJournalStorage()),
+        location: {
+          requestPermission: vi.fn(async () => true),
+          start: vi.fn(async () => {}),
+          stop: vi.fn(async () => {}),
+          isStarted: vi.fn(async () => false),
+        },
+      },
+      rides,
+      deliver: (json) => {
+        deliveredJson.push(json);
+        delivered.push(JSON.parse(json));
+      },
+      log,
+    });
+    return { host, delivered, deliveredJson, log };
+  }
+
+  it('saves, lists, loads, renames and deletes, in answers the page decodes', async () => {
+    const h = ridesHost();
+    h.host.handleMessage(
+      command({ type: 'rides/save', requestId: 1, ride: RIDE }),
+    );
+    await tick();
+    h.host.handleMessage(
+      command({
+        type: 'rides/rename',
+        requestId: 2,
+        rideId: 'ride-1',
+        name: 'Loop',
+      }),
+    );
+    await tick();
+    h.host.handleMessage(command({ type: 'rides/list', requestId: 3 }));
+    await tick();
+    h.host.handleMessage(
+      command({ type: 'rides/load', requestId: 4, rideId: 'ride-1' }),
+    );
+    await tick();
+    h.host.handleMessage(
+      command({ type: 'rides/delete', requestId: 5, rideId: 'ride-1' }),
+    );
+    await tick();
+    h.host.handleMessage(
+      command({ type: 'rides/load', requestId: 6, rideId: 'ride-1' }),
+    );
+    await tick();
+
+    const events = h.deliveredJson.map(decodePageEvent);
+    expect(events).toEqual([
+      { type: 'rides/result', requestId: 1, ok: true },
+      { type: 'rides/result', requestId: 2, ok: true },
+      {
+        type: 'rides/listed',
+        requestId: 3,
+        rides: [
+          {
+            id: 'ride-1',
+            name: 'Loop',
+            startTime: 1000,
+            stats: RIDE.stats,
+          },
+        ],
+        deletedIds: [],
+      },
+      { type: 'rides/loaded', requestId: 4, ride: { ...RIDE, name: 'Loop' } },
+      { type: 'rides/result', requestId: 5, ok: true },
+      { type: 'rides/loaded', requestId: 6, ride: null },
+    ]);
+  });
+
+  it('answers a malformed ride as invalid instead of dropping the request', async () => {
+    const h = ridesHost();
+    h.host.handleMessage(
+      command({
+        type: 'rides/save',
+        requestId: 1,
+        ride: { ...RIDE, points: [{ lng: 'x' }] },
+      }),
+    );
+    h.host.handleMessage(
+      command({
+        type: 'rides/rename',
+        requestId: 2,
+        rideId: 'ride-1',
+        name: '',
+      }),
+    );
+    h.host.handleMessage(
+      command({ type: 'rides/delete', requestId: 3, rideId: 'x'.repeat(65) }),
+    );
+    // No requestId: nothing to answer.
+    h.host.handleMessage(command({ type: 'rides/save', ride: RIDE }));
+    await tick();
+    expect(h.delivered.map((e) => [e.requestId, e.ok, e.error])).toEqual([
+      [1, false, 'invalid'],
+      [2, false, 'invalid'],
+      [3, false, 'invalid'],
+    ]);
+  });
+
+  it('answers a store that throws as a storage failure', async () => {
+    const failing: HostRideStore = {
+      list: vi.fn(async () => {
+        throw new Error('EIO');
+      }),
+      load: vi.fn(async () => null),
+      save: vi.fn(async () => ({ ok: true as const })),
+      rename: vi.fn(async () => ({ ok: true as const })),
+      delete: vi.fn(async () => ({ ok: true as const })),
+    };
+    const h = ridesHost(failing);
+    h.host.handleMessage(command({ type: 'rides/list', requestId: 9 }));
+    await tick();
+    expect(h.delivered).toEqual([
+      expect.objectContaining({
+        type: 'rides/result',
+        requestId: 9,
+        ok: false,
+        error: 'storage',
+      }),
+    ]);
+  });
+
+  it('finishes a save across a reload but answers only the page that asked', async () => {
+    const save = deferred<{ ok: true }>();
+    const store = createHostRideStore(memoryRideFiles());
+    const slow: HostRideStore = { ...store, save: vi.fn(() => save.promise) };
+    const h = ridesHost(slow);
+    h.host.handleMessage(
+      command({ type: 'rides/save', requestId: 1, ride: RIDE }),
+    );
+    h.host.pageReloaded();
+    save.resolve({ ok: true });
+    await tick();
+    expect(slow.save).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'ride-1' }),
+      false,
+    );
+    expect(h.delivered).toEqual([]);
+  });
+
+  it('passes ifAbsent through', async () => {
+    const store = createHostRideStore(memoryRideFiles());
+    const spy: HostRideStore = { ...store, save: vi.fn(store.save) };
+    const h = ridesHost(spy);
+    h.host.handleMessage(
+      command({ type: 'rides/save', requestId: 1, ride: RIDE, ifAbsent: true }),
+    );
+    await tick();
+    expect(spy.save).toHaveBeenCalledWith(expect.anything(), true);
   });
 });

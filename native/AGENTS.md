@@ -129,6 +129,11 @@ Android SDK). Native builds happen on EAS; see README "Building".
   is told about them, and the journal's file writes stay synchronous for the
   same reason. Logic lives in `src/recording/` (pure, tested); Expo calls in
   the adapters.
+- **The app is the store of record for saved rides** once it claims
+  `rides`; IndexedDB is the page's mirror. Logic in `src/rides/store.ts`
+  (pure, tested), files in `src/adapters/ride-files.ts`. Never delete a
+  ride file the store cannot parse, and keep `index.json` rebuildable from
+  the ride files: it is a cache of them plus the tombstones.
 - **A new native dependency needs a new build.** JavaScript-only changes can
   ship with `eas update`; anything that changes the native project cannot.
 - Pin exact dependency versions, as the repository root does. Dependabot

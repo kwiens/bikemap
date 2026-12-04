@@ -18,6 +18,10 @@ import type {
   RecordingPause,
   RecordingSnapshot,
   RecordingStatus,
+  RecordedRide,
+  RideStats,
+  RideSummary,
+  StoredRidePoint,
 } from '../types';
 
 export const PROTOCOL_VERSION = 1;
@@ -35,6 +39,10 @@ export interface NativeCapabilities {
    *  the background, web process killed) and replays the fixes. Optional for
    *  the same reason as `share`. */
   backgroundRecording?: boolean;
+  /** The host is the store of record for saved rides (`rides/*`). Optional
+   *  for the same reason as `share`: without it the page keeps rides in
+   *  IndexedDB only. */
+  rides?: boolean;
 }
 
 /**
@@ -95,7 +103,24 @@ export type HostCommand =
       requestId: number;
       recordingId: string;
       afterSeq: number;
-    };
+    }
+  // Saved rides. Every request is answered once, with its requestId.
+  | { type: 'rides/list'; requestId: number }
+  | { type: 'rides/load'; requestId: number; rideId: string }
+  /** `ifAbsent`: keep the host's copy if it has one. The page's copy-up of
+   *  rides from IndexedDB sets it, so a stale mirror never overwrites a ride
+   *  renamed on the host. */
+  | {
+      type: 'rides/save';
+      requestId: number;
+      ride: RecordedRide;
+      ifAbsent?: boolean;
+    }
+  | { type: 'rides/rename'; requestId: number; rideId: string; name: string }
+  | { type: 'rides/delete'; requestId: number; rideId: string };
+
+/** Why a ride request failed. */
+export type RideStoreError = 'not-found' | 'invalid' | 'storage';
 
 /** Host → page. */
 export type PageEvent =
@@ -137,6 +162,23 @@ export type PageEvent =
       recordingId: string;
       throughSeq: number;
       isOpen: boolean;
+    }
+  /** Every ride the host holds, and the ids it deleted (tombstones), so the
+   *  page can tell a ride the rider deleted from one the host never had. */
+  | {
+      type: 'rides/listed';
+      requestId: number;
+      rides: RideSummary[];
+      deletedIds: string[];
+    }
+  /** Null when the host has no such ride. */
+  | { type: 'rides/loaded'; requestId: number; ride: RecordedRide | null }
+  /** Answers `save`, `rename` and `delete`. */
+  | {
+      type: 'rides/result';
+      requestId: number;
+      ok: boolean;
+      error?: RideStoreError;
     };
 
 export type HostCommandMessage = Envelope & HostCommand;
@@ -184,6 +226,117 @@ export function isRecordingId(value: unknown): value is string {
     value.length <= MAX_RECORDING_ID_LENGTH
   );
 }
+
+// ---------------------------------------------------------------------------
+// Saved rides. Both sides validate a ride with these: the host before it
+// stores one, the page before it shows one.
+
+/** Ride ids are page-generated UUIDs; older ones were other short strings. */
+export const MAX_RIDE_ID_LENGTH = 64;
+export const MAX_RIDE_NAME_LENGTH = 200;
+/** About 70 hours at one fix a second: past anything recorded, short of a
+ *  payload that would only fill the disk. */
+export const MAX_RIDE_POINTS = 250_000;
+
+export function isRideId(value: unknown): value is string {
+  return (
+    typeof value === 'string' &&
+    value.length > 0 &&
+    value.length <= MAX_RIDE_ID_LENGTH
+  );
+}
+
+export function isRideName(value: unknown): value is string {
+  return typeof value === 'string' && value.length <= MAX_RIDE_NAME_LENGTH;
+}
+
+const RIDE_STAT_KEYS: readonly (keyof RideStats)[] = [
+  'distance',
+  'elapsedTime',
+  'movingTime',
+  'avgSpeed',
+  'maxSpeed',
+  'elevationGain',
+  'elevationLoss',
+  'elevationMin',
+  'elevationMax',
+];
+
+function parseRideStats(value: unknown): RideStats | null {
+  if (!isDict(value)) return null;
+  const stats = {} as RideStats;
+  for (const key of RIDE_STAT_KEYS) {
+    const stat = value[key];
+    if (!isFiniteNumber(stat)) return null;
+    stats[key] = stat;
+  }
+  return stats;
+}
+
+function parseStoredPoint(value: unknown): StoredRidePoint | null {
+  if (!isDict(value)) return null;
+  const { lng, lat, altitude, timestamp, segmentStart } = value;
+  if (
+    !isFiniteNumber(lng) ||
+    !isFiniteNumber(lat) ||
+    Math.abs(lng) > 180 ||
+    Math.abs(lat) > 90 ||
+    !isNullableNumber(altitude) ||
+    !isFiniteNumber(timestamp) ||
+    (segmentStart !== undefined && typeof segmentStart !== 'boolean')
+  ) {
+    return null;
+  }
+  const point: StoredRidePoint = { lng, lat, altitude, timestamp };
+  if (segmentStart) point.segmentStart = true;
+  return point;
+}
+
+export function parseRideSummary(value: unknown): RideSummary | null {
+  if (!isDict(value)) return null;
+  const { id, name, startTime } = value;
+  const stats = parseRideStats(value.stats);
+  if (!isRideId(id) || !isRideName(name) || !isFiniteNumber(startTime)) {
+    return null;
+  }
+  if (!stats) return null;
+  return { id, name, startTime, stats };
+}
+
+/** A complete saved ride, or null if any part of it is malformed. */
+export function parseRide(value: unknown): RecordedRide | null {
+  const summary = parseRideSummary(value);
+  if (!summary || !isDict(value)) return null;
+  const { endTime, points, bounds } = value;
+  if (
+    !isFiniteNumber(endTime) ||
+    !Array.isArray(points) ||
+    points.length > MAX_RIDE_POINTS ||
+    !Array.isArray(bounds) ||
+    bounds.length !== 4 ||
+    !bounds.every(isFiniteNumber)
+  ) {
+    return null;
+  }
+  const parsedPoints: StoredRidePoint[] = [];
+  for (const raw of points) {
+    const point = parseStoredPoint(raw);
+    if (!point) return null;
+    parsedPoints.push(point);
+  }
+  return {
+    ...summary,
+    endTime,
+    points: parsedPoints,
+    bounds: bounds as [number, number, number, number],
+  };
+}
+
+const RIDE_STORE_ERRORS: readonly RideStoreError[] = [
+  'not-found',
+  'invalid',
+  'storage',
+];
 
 const ERROR_CODES: readonly PositionErrorCode[] = [
   'permission-denied',
@@ -385,6 +538,51 @@ function parseEvent(message: Dict): PageEvent | null {
         isOpen,
       };
     }
+    case 'rides/listed': {
+      const { requestId } = message;
+      if (
+        !isFiniteNumber(requestId) ||
+        !Array.isArray(message.rides) ||
+        !Array.isArray(message.deletedIds)
+      ) {
+        return null;
+      }
+      // A malformed entry is dropped, not the list: one bad summary must not
+      // hide every other ride.
+      const rides: RideSummary[] = [];
+      for (const raw of message.rides) {
+        const summary = parseRideSummary(raw);
+        if (summary) rides.push(summary);
+      }
+      return {
+        type: 'rides/listed',
+        requestId,
+        rides,
+        deletedIds: message.deletedIds.filter(isRideId),
+      };
+    }
+    case 'rides/loaded': {
+      const { requestId } = message;
+      if (!isFiniteNumber(requestId)) return null;
+      if (message.ride === null) {
+        return { type: 'rides/loaded', requestId, ride: null };
+      }
+      const ride = parseRide(message.ride);
+      if (!ride) return null;
+      return { type: 'rides/loaded', requestId, ride };
+    }
+    case 'rides/result': {
+      const { requestId, ok, error } = message;
+      if (!isFiniteNumber(requestId) || typeof ok !== 'boolean') return null;
+      return RIDE_STORE_ERRORS.includes(error as RideStoreError)
+        ? {
+            type: 'rides/result',
+            requestId,
+            ok,
+            error: error as RideStoreError,
+          }
+        : { type: 'rides/result', requestId, ok };
+    }
     default:
       return null;
   }
@@ -423,6 +621,8 @@ export function isCompatibleHost(info: unknown): info is NativeHostInfo {
     (capabilities.share === undefined ||
       typeof capabilities.share === 'boolean') &&
     (capabilities.backgroundRecording === undefined ||
-      typeof capabilities.backgroundRecording === 'boolean')
+      typeof capabilities.backgroundRecording === 'boolean') &&
+    (capabilities.rides === undefined ||
+      typeof capabilities.rides === 'boolean')
   );
 }

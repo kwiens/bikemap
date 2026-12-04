@@ -118,7 +118,7 @@ src/
 │   ├── elevation-tiles.ts # Shared DEM decode (Terrain-RGB/Terrarium), tile URL + math
 │   ├── dem.ts             # Ride elevation correction (pre-cached z13 tiles)
 │   ├── osm-elevation.ts   # OSM trail elevation (live z14 tiles + precomputed)
-│   ├── ride-stats.ts, ride-storage.ts (IndexedDB), gpx.ts, compass.ts
+│   ├── ride-stats.ts, ride-storage.ts (IndexedDB; use usePlatform().rides), gpx.ts, compass.ts
 │   ├── request-hostname.ts # Server-side hostname resolution (shared by layout/manifest/about)
 │   └── format.ts, settings.ts, string.ts, svg.ts, html.ts
 ├── events.ts              # MAP_EVENTS — all custom DOM event names
@@ -423,6 +423,14 @@ building it. Everything that touches a device capability goes through
   way and keeps the watch running — so tracking hides the dot and the
   recorder keeps recording. Don't let a subscriber classify errors itself:
   one that joined later would disagree with the stream.
+- **Saved rides go through `usePlatform().rides`** (`RideStoreService`), never
+  `saveRide` / `loadRide` / `renameRide` / `deleteRide` from
+  `utils/ride-storage.ts` directly: inside an app that claims `rides` the
+  host is the store of record and IndexedDB is its mirror
+  (`platform/native/rides.ts`; "Saved rides" in
+  `docs/guides/native-shell.md`). The in-progress checkpoint functions stay
+  in `ride-storage.ts`. The saved shapes (`RecordedRide`, `RideSummary`) live
+  in `platform/types.ts`, because the host may import only `src/platform`.
 - **`useKeepAwake(active)`** holds the platform's screen lock; holders are
   counted, so tracking and recording can each hold it.
 - The GPS watch starts on the first explicit opt-in (locate button or Record),

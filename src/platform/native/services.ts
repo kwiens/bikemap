@@ -15,6 +15,7 @@ import type {
 } from '../types';
 import { createWebPlatform } from '../web';
 import type { NativeHostInfo, PageEvent } from './protocol';
+import { createNativeRides } from './rides';
 import {
   type BridgeTransport,
   createReactNativeWebViewTransport,
@@ -427,5 +428,9 @@ export function createNativePlatform(
     recording: host.capabilities.backgroundRecording
       ? createNativeRecording(transport)
       : web.recording,
+    // An app without `rides` (an older build) leaves them in IndexedDB.
+    rides: host.capabilities.rides
+      ? createNativeRides(transport, web.rides)
+      : web.rides,
   };
 }

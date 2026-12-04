@@ -27,6 +27,7 @@ import { expoHeading } from './adapters/heading';
 import { rideJournal } from './adapters/journal-files';
 import { expoKeepAwake } from './adapters/keep-awake';
 import { expoLocation } from './adapters/location';
+import { rideStore } from './adapters/ride-files';
 import { expoShare } from './adapters/share';
 import { documentStartScript, isDocumentStart } from './bridge/document-start';
 import { HOST_INFO, createBridgeHost, type BridgeHost } from './bridge/host';
@@ -108,6 +109,7 @@ export function MapShell() {
       heading: expoHeading,
       share: expoShare,
       recording: { journal: rideJournal, location: expoBackgroundLocation },
+      rides: rideStore,
       deliver: (json) => {
         // `receive` exists once the page has used a device service. The
         // event is passed as a string literal, never spliced in as code.

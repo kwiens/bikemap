@@ -9,6 +9,8 @@ import {
 } from 'react';
 import type { ElevationProfile } from '@/data/mountain-bike-trails';
 import type { RecordedRide } from '@/data/ride';
+import { usePlatform } from '@/platform/context';
+import type { RideStoreService } from '@/platform/types';
 
 type OsmSelection = {
   kind: 'osm';
@@ -26,7 +28,8 @@ export type MapSelection =
 
 /** The active selection is shared by the map and its UI for one page mount. */
 export function MapSelectionProvider({ children }: { children: ReactNode }) {
-  const [store] = useState(createMapSelection);
+  const { rides } = usePlatform();
+  const [store] = useState(() => createMapSelection(rides));
   return (
     <MapSelectionContext.Provider value={store}>
       {children}
@@ -49,7 +52,7 @@ function emptySelection(): MapSelection {
   return null;
 }
 
-function createMapSelection() {
+function createMapSelection(rides: RideStoreService) {
   let current: MapSelection = null;
   const listeners = new Set<() => void>();
 
@@ -74,9 +77,7 @@ function createMapSelection() {
       const pending = { kind: 'ride', rideId, ride: null } as const;
       set(pending);
       try {
-        const { loadRide } = await import('@/utils/ride-storage');
-        if (current !== pending) return;
-        const ride = await loadRide(rideId);
+        const ride = await rides.load(rideId);
         if (current === pending) set(ride ? { ...pending, ride } : null);
       } catch (error) {
         if (current === pending) set(null);

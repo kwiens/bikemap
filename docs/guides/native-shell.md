@@ -30,7 +30,7 @@ Use `injectedJavaScriptObject` on the WebView:
       protocolVersion: 1,
       capabilities: {
         geolocation: true, keepAwake: true, heading: true, share: true,
-        backgroundRecording: true,
+        backgroundRecording: true, rides: true,
       },
     },
   }}
@@ -58,9 +58,10 @@ a different backend.
 and clipboard sharing, so provide it for a complete WebView integration.
 `backgroundRecording` is optional too (defaults to off): without it the page
 records a ride from its own position watch, as in a browser, and nothing is
-recorded while the page cannot run.
+recorded while the page cannot run. `rides` is optional as well: without it
+saved rides stay in the WebView's IndexedDB, as in a browser.
 
-Both were added to version 1 after its first hosts, as optional capabilities
+All three were added to version 1 after its first hosts, as optional capabilities
 and new message types only, so old apps and new pages (and the reverse) keep
 working with each other: a page only sends `recording/*` to a host that
 claims the capability, a host that does not know a command drops it, and a
@@ -263,6 +264,79 @@ fails, the host keeps its copy for the next load. A recording whose task is
 still running at launch (the process, or Android's foreground service,
 outlived the screen) carries on as before.
 
+### Saved rides
+
+Only for a host claiming `rides`. The host becomes the store of record for
+the rider's saved rides; the WebView's IndexedDB keeps a mirror of every ride
+(a fallback when the host does not answer, and the source of the one-time
+copy described below). Without the capability, an older app build, the page
+keeps rides in IndexedDB only, and the first build that claims it copies them
+all up. The in-progress checkpoint stays in IndexedDB either way: a
+background recording's durable copy is the host's journal.
+
+A ride is `{ id, name, startTime, endTime, points, stats, bounds }` as in
+`RecordedRide` (`src/platform/types.ts`); a summary is
+`{ id, name, startTime, stats }`. Ids are at most 64 characters (UUIDs
+today), names at most 200, a ride at most 250,000 points; `stats` are all
+finite numbers. Both sides validate with `parseRide` / `parseRideSummary`
+from `protocol.ts`.
+
+| Page → host | Meaning |
+|---|---|
+| `{ type: "rides/list", requestId }` | Every ride the host holds, and the ids it has deleted. |
+| `{ type: "rides/load", requestId, rideId }` | One whole ride. |
+| `{ type: "rides/save", requestId, ride, ifAbsent? }` | Store a ride, replacing one with the same id. With `ifAbsent: true` keep the host's copy if it has one (the page sets it when copying up from IndexedDB, so a stale mirror never overwrites a rename). Saving a deleted id forgets the tombstone. |
+| `{ type: "rides/rename", requestId, rideId, name }` | Rename a stored ride. |
+| `{ type: "rides/delete", requestId, rideId }` | Delete a ride and record its id as deleted, even when the host never had it: the page may hold a copy it has not sent. |
+
+| Host → page | Meaning |
+|---|---|
+| `{ type: "rides/listed", requestId, rides, deletedIds }` | Summaries, newest first, and the tombstones (at most 5,000, oldest dropped). |
+| `{ type: "rides/loaded", requestId, ride }` | `ride` is null when the host has no such ride. |
+| `{ type: "rides/result", requestId, ok, error? }` | Answers `save`, `rename` and `delete`. `error` is `not-found` (rename of a ride the host lacks), `invalid` (the ride, id or name failed validation) or `storage` (the write failed). A host that cannot serve a `list` or `load` may answer it this way too, and the page reads it as no answer. |
+
+**Every request is answered once.** The page waits 10 s for a list, 15 s for
+a load and 30 s for a write before treating the host as absent.
+
+**Reconciliation, which is also the migration.** Every list compares the
+host's answer with the mirror, one ride at a time:
+
+- A ride in the mirror that the host neither has nor deleted is copied up with
+  `ifAbsent`. These are rides saved before the app could hold them, rides
+  saved while the host failed, and rides the host lost.
+- A ride the host deleted is removed from the mirror.
+- A name that differs is replaced by the host's.
+
+The list shown is the host's rides plus any that have not been copied up yet.
+Nothing leaves IndexedDB because it was copied, so a copy interrupted by a
+reload, a killed app or a failing host simply continues at the next list. A
+ride the host answers `invalid` is not sent again in that page session.
+
+**Writes.** A save goes to the host first, then to the mirror. If the host
+fails or does not answer, the ride is kept in the mirror alone and copied up
+at the next list. The save rejects only when neither side could store it, and
+then the recorder keeps its recovery copy. A rename or delete that the host
+failed rejects and leaves the mirror alone, and the page tells the rider. A
+rename of a ride not yet copied up (`not-found`) renames the mirror's copy. A
+load asks the host, falls back to the mirror, and caches in the mirror a ride
+it lacked.
+
+**Host storage.** The Expo app keeps one JSON file per ride and an
+`index.json` of summaries and tombstones in `Documents/rides` (iOS) or
+`files/rides` (Android), via `expo-file-system`
+(`native/src/adapters/ride-files.ts` over the pure `native/src/rides/store.ts`).
+Each write goes to a temporary file that is then moved into place. Opening the
+store makes the index agree with the directory:
+
+- it adopts a ride file written just before a crash;
+- it deletes a tombstoned leftover;
+- it drops an entry whose file is gone;
+- it rebuilds a lost index from the ride files, which loses only the
+  tombstones.
+
+These directories are in the rider's device backups on purpose; see
+`native/README.md`, "Saved rides".
+
 ## 4. Foreground-only host sketch
 
 ```tsx
@@ -384,6 +458,7 @@ transport and each service against a fake transport.
 - It does not send a hello/handshake. Validated injected metadata is the
   announcement; service selection happens on the first device action. The
   `recording/sync` on load is a query that prompts for nothing.
-- Rides are stored in the WebView's IndexedDB; settings use cookies. While a
-  ride is recorded in the background, the host's journal holds the fixes the
-  page has not yet saved.
+- In a browser, or with a host that lacks `rides`, rides are stored in the
+  WebView's IndexedDB; with `rides` the host stores them and IndexedDB keeps a
+  mirror. Settings use cookies. While a ride is recorded in the background,
+  the host's journal holds the fixes the page has not yet saved.

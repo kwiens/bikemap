@@ -26,7 +26,6 @@ import {
   ELEVATION_MAX_ALT_ACCURACY,
 } from '@/utils/elevation';
 import {
-  saveRide,
   saveInProgress,
   clearInProgress,
   loadInProgress,
@@ -75,7 +74,7 @@ export function useRideRecording(
   // native shell the host may record in the background instead; then the
   // ride's points come from its stored fixes and the watch only feeds the
   // marker (see `isHostSourceRef`).
-  const { positions, recording } = usePlatform();
+  const { positions, recording, rides } = usePlatform();
   const [isRecording, setIsRecording] = useState(false);
   const [isPaused, setIsPaused] = useState(false);
   const [hasRecovery, setHasRecovery] = useState(false);
@@ -657,7 +656,7 @@ export function useRideRecording(
       );
 
       try {
-        await saveRide(ride);
+        await rides.save(ride);
       } catch (error) {
         // Save failed (quota, private browsing, ...) — still tear down the
         // watch/timers/UI, but keep the in-progress record so the recovery
@@ -687,6 +686,7 @@ export function useRideRecording(
     onNotify,
     releaseGpsWatchAndTimers,
     replayFromHost,
+    rides,
   ]);
 
   /**
@@ -860,14 +860,14 @@ export function useRideRecording(
         deduplicated,
       );
 
-      await saveRide(ride);
+      await rides.save(ride);
       await clearInProgress();
       setHasRecovery(false);
       return ride;
     } finally {
       isRecoveringRef.current = false;
     }
-  }, []);
+  }, [rides]);
 
   const continueRide = useCallback(async () => {
     if (isRecording || stoppingRef.current) return;

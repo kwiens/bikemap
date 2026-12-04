@@ -14,7 +14,7 @@ import { cn } from '@/lib/utils';
 import { MAP_EVENTS, dispatchMapEvent } from '@/events';
 import { usePlatform } from '@/platform/context';
 import { buildRideGpx } from '@/utils/gpx';
-import { deleteRide, renameRide } from '@/utils/ride-storage';
+import { MAX_RIDE_NAME_LENGTH } from '@/platform/native/protocol';
 import {
   formatDuration,
   formatDistance,
@@ -34,13 +34,19 @@ export function RideDetail({ ride, onClose, onDeleted }: RideDetailProps) {
   const [nameInput, setNameInput] = useState(ride.name);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [currentName, setCurrentName] = useState(ride.name);
-  const { share } = usePlatform();
+  const { share, rides } = usePlatform();
 
   const handleRename = () => {
     const trimmed = nameInput.trim();
     if (trimmed && trimmed !== currentName) {
-      renameRide(ride.id, trimmed).catch(() => {});
+      const previousName = currentName;
       setCurrentName(trimmed);
+      rides.rename(ride.id, trimmed).catch(() => {
+        setCurrentName(previousName);
+        dispatchMapEvent(MAP_EVENTS.TOAST, {
+          message: 'Could not rename the ride',
+        });
+      });
     }
     setEditing(false);
   };
@@ -61,7 +67,15 @@ export function RideDetail({ ride, onClose, onDeleted }: RideDetailProps) {
       setConfirmDelete(true);
       return;
     }
-    await deleteRide(ride.id).catch(() => {});
+    try {
+      await rides.delete(ride.id);
+    } catch {
+      setConfirmDelete(false);
+      dispatchMapEvent(MAP_EVENTS.TOAST, {
+        message: 'Could not delete the ride',
+      });
+      return;
+    }
     onDeleted();
   };
 
@@ -96,6 +110,7 @@ export function RideDetail({ ride, onClose, onDeleted }: RideDetailProps) {
               type="text"
               value={nameInput}
               onChange={(e) => setNameInput(e.target.value)}
+              maxLength={MAX_RIDE_NAME_LENGTH}
               onKeyDown={(e) => {
                 if (e.key === 'Enter') handleRename();
                 if (e.key === 'Escape') setEditing(false);

@@ -6,7 +6,7 @@ import { faBicycle } from '@fortawesome/free-solid-svg-icons';
 import type { RecordedRide, RideSummary } from '@/data/ride';
 import { MAP_EVENTS } from '@/events';
 import { useMapEvent } from '@/hooks/useMapEvent';
-import { getRideSummaries, getStorageUsage } from '@/utils/ride-storage';
+import { usePlatform } from '@/platform/context';
 import {
   formatDistance,
   formatDurationShort,
@@ -33,12 +33,14 @@ export function RideHistory({
   isRecording,
 }: RideHistoryProps) {
   const [summaries, setSummaries] = useState<RideSummary[]>([]);
+  const { rides } = usePlatform();
 
   const refreshSummaries = useCallback(() => {
-    getRideSummaries()
+    rides
+      .list()
       .then(setSummaries)
       .catch(() => {});
-  }, []);
+  }, [rides]);
 
   useEffect(() => {
     refreshSummaries();
@@ -127,12 +129,14 @@ function StorageIndicator() {
     usedKB: number;
     totalKB: number;
   } | null>(null);
+  const { rides } = usePlatform();
 
   useEffect(() => {
-    getStorageUsage()
+    rides
+      .usage()
       .then(setUsage)
       .catch(() => {});
-  }, []);
+  }, [rides]);
 
   if (!usage || usage.totalKB === 0) return null;
 

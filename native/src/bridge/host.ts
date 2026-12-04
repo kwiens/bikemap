@@ -11,6 +11,9 @@ import {
   MESSAGE_SOURCE,
   PROTOCOL_VERSION,
   isRecordingId,
+  isRideId,
+  isRideName,
+  parseRide,
   type HostCommand,
   type NativeHostInfo,
   type PageEvent,
@@ -26,6 +29,7 @@ import {
   type BackgroundLocationAdapter,
 } from '../recording/controller';
 import type { RideJournal } from '../recording/journal';
+import type { HostRideStore, RideStoreResult } from '../rides/store';
 
 export type Stop = () => void;
 
@@ -77,6 +81,8 @@ export interface BridgeHostOptions {
     journal: RideJournal;
     location: BackgroundLocationAdapter;
   };
+  /** The store of record for saved rides. */
+  rides: HostRideStore;
   /** Hand one encoded event to the page. */
   deliver: (json: string) => void;
   log?: (message: string, detail?: unknown) => void;
@@ -106,6 +112,7 @@ export const HOST_INFO: NativeHostInfo = {
     heading: true,
     share: true,
     backgroundRecording: true,
+    rides: true,
   },
 };
 
@@ -140,7 +147,7 @@ interface Watch {
 }
 
 export function createBridgeHost(options: BridgeHostOptions): BridgeHost {
-  const { location, keepAwake, heading, share, deliver } = options;
+  const { location, keepAwake, heading, share, rides, deliver } = options;
   const log = options.log ?? (() => {});
 
   const watches = new Map<number, Watch>();
@@ -247,7 +254,38 @@ export function createBridgeHost(options: BridgeHostOptions): BridgeHost {
     }
   }
 
-  function handle(command: HostCommand): void {
+  /**
+   * Answer a ride request whatever happens: a store that throws is answered
+   * as a storage failure, which the page reads as "no answer" without
+   * waiting for its timeout. A write still completes if the page reloads;
+   * only its answer is dropped.
+   */
+  function answerRides(
+    requestId: number,
+    work: Promise<PageEvent | RideStoreResult>,
+  ): void {
+    const generation = pageGeneration;
+    work.then(
+      (answer) =>
+        answerTo(
+          generation,
+          'type' in answer
+            ? answer
+            : { type: 'rides/result', requestId, ...answer },
+        ),
+      (error) => {
+        log('Ride storage failed', error);
+        answerTo(generation, {
+          type: 'rides/result',
+          requestId,
+          ok: false,
+          error: 'storage',
+        });
+      },
+    );
+  }
+
+  function handle(command: DecodedCommand): void {
     switch (command.type) {
       case 'geolocation/watch': {
         const existing = watches.get(command.watchId);
@@ -383,6 +421,54 @@ export function createBridgeHost(options: BridgeHostOptions): BridgeHost {
       case 'recording/replay':
         recording.handle(command);
         return;
+      case 'rides/list': {
+        const { requestId } = command;
+        answerRides(
+          requestId,
+          rides.list().then(({ rides: summaries, deletedIds }) => ({
+            type: 'rides/listed' as const,
+            requestId,
+            rides: summaries,
+            deletedIds,
+          })),
+        );
+        return;
+      }
+      case 'rides/load': {
+        const { requestId } = command;
+        answerRides(
+          requestId,
+          rides.load(command.rideId).then((ride) => ({
+            type: 'rides/loaded' as const,
+            requestId,
+            ride,
+          })),
+        );
+        return;
+      }
+      case 'rides/save':
+        answerRides(
+          command.requestId,
+          rides.save(command.ride, command.ifAbsent === true),
+        );
+        return;
+      case 'rides/rename':
+        answerRides(
+          command.requestId,
+          rides.rename(command.rideId, command.name),
+        );
+        return;
+      case 'rides/delete':
+        answerRides(command.requestId, rides.delete(command.rideId));
+        return;
+      case 'rides/invalid':
+        send({
+          type: 'rides/result',
+          requestId: command.requestId,
+          ok: false,
+          error: 'invalid',
+        });
+        return;
     }
   }
 
@@ -479,7 +565,19 @@ function isSeq(value: unknown): value is number {
   return isId(value) && value >= 0;
 }
 
-function parseCommand(message: Dict): HostCommand | null {
+/**
+ * A ride request whose ride or name failed validation. It is still
+ * answered (with `invalid`), so the page keeps its copy at once instead of
+ * waiting out a timeout.
+ */
+interface InvalidRideRequest {
+  type: 'rides/invalid';
+  requestId: number;
+}
+
+type DecodedCommand = HostCommand | InvalidRideRequest;
+
+function parseCommand(message: Dict): DecodedCommand | null {
   switch (message.type) {
     case 'geolocation/watch': {
       const options = parseOptions(message.options);
@@ -559,13 +657,42 @@ function parseCommand(message: Dict): HostCommand | null {
       }
       return { type: message.type, requestId, recordingId, afterSeq };
     }
+    case 'rides/list':
+      if (!isId(message.requestId)) return null;
+      return { type: message.type, requestId: message.requestId };
+    case 'rides/load':
+    case 'rides/delete': {
+      const { requestId, rideId } = message;
+      if (!isId(requestId)) return null;
+      if (!isRideId(rideId)) return { type: 'rides/invalid', requestId };
+      return { type: message.type, requestId, rideId };
+    }
+    case 'rides/save': {
+      const { requestId, ifAbsent } = message;
+      if (!isId(requestId)) return null;
+      const ride = parseRide(message.ride);
+      if (!ride || (ifAbsent !== undefined && typeof ifAbsent !== 'boolean')) {
+        return { type: 'rides/invalid', requestId };
+      }
+      return ifAbsent === undefined
+        ? { type: message.type, requestId, ride }
+        : { type: message.type, requestId, ride, ifAbsent };
+    }
+    case 'rides/rename': {
+      const { requestId, rideId, name } = message;
+      if (!isId(requestId)) return null;
+      if (!isRideId(rideId) || !isRideName(name) || name.trim() === '') {
+        return { type: 'rides/invalid', requestId };
+      }
+      return { type: message.type, requestId, rideId, name };
+    }
     default:
       return null;
   }
 }
 
 /** Parse a message from the page. Null for anything that is not ours. */
-export function decodeCommand(raw: unknown): HostCommand | null {
+export function decodeCommand(raw: unknown): DecodedCommand | null {
   let data: unknown = raw;
   if (typeof raw === 'string') {
     try {

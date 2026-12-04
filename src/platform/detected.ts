@@ -119,5 +119,17 @@ export function createDetectedPlatform(): PlatformServices {
         };
       },
     },
+    // Saved rides are not a device action either, and the ride list renders
+    // on load: wait for the host as `sync` does, or an app that announces
+    // late would show only this WebView's copy.
+    rides: {
+      list: async () => (await announcedBackend()).rides.list(),
+      load: async (id) => (await announcedBackend()).rides.load(id),
+      save: async (ride) => (await announcedBackend()).rides.save(ride),
+      rename: async (id, name) =>
+        (await announcedBackend()).rides.rename(id, name),
+      delete: async (id) => (await announcedBackend()).rides.delete(id),
+      usage: async () => (await announcedBackend()).rides.usage(),
+    },
   };
 }

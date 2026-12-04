@@ -4,6 +4,8 @@ import {
   decodePageEvent,
   encodeCommand,
   isCompatibleHost,
+  MAX_RIDE_POINTS,
+  parseRide,
 } from './protocol';
 
 describe('native bridge protocol', () => {
@@ -173,6 +175,139 @@ describe('native bridge protocol', () => {
         capabilities: { ...base, backgroundRecording: 'yes' },
       }),
     ).toBe(false);
+  });
+});
+
+describe('saved rides', () => {
+  const STATS = {
+    distance: 1,
+    elapsedTime: 2,
+    movingTime: 2,
+    avgSpeed: 0.5,
+    maxSpeed: 1,
+    elevationGain: 0,
+    elevationLoss: 0,
+    elevationMin: 10,
+    elevationMax: 10,
+  };
+  const RIDE = {
+    id: 'r1',
+    name: 'Ride',
+    startTime: 1,
+    endTime: 2,
+    points: [
+      { lng: 1, lat: 2, altitude: null, timestamp: 1 },
+      { lng: 1, lat: 2, altitude: 3, timestamp: 2, segmentStart: true },
+    ],
+    stats: STATS,
+    bounds: [1, 2, 1, 2],
+  };
+  const wire = (body: Record<string, unknown>) =>
+    JSON.stringify({ source: 'bikemap', v: PROTOCOL_VERSION, ...body });
+
+  it('treats rides as an optional capability', () => {
+    const base = { geolocation: true, keepAwake: true, heading: true };
+    for (const rides of [undefined, true, false]) {
+      expect(
+        isCompatibleHost({
+          protocolVersion: PROTOCOL_VERSION,
+          capabilities: { ...base, rides },
+        }),
+      ).toBe(true);
+    }
+    expect(
+      isCompatibleHost({
+        protocolVersion: PROTOCOL_VERSION,
+        capabilities: { ...base, rides: 1 },
+      }),
+    ).toBe(false);
+  });
+
+  it('validates a whole ride and drops one with any bad part', () => {
+    expect(parseRide(RIDE)).toEqual(RIDE);
+    expect(parseRide({ ...RIDE, id: '' })).toBeNull();
+    expect(parseRide({ ...RIDE, name: 'x'.repeat(201) })).toBeNull();
+    expect(
+      parseRide({ ...RIDE, stats: { ...STATS, distance: null } }),
+    ).toBeNull();
+    expect(parseRide({ ...RIDE, bounds: [1, 2, 3] })).toBeNull();
+    expect(
+      parseRide({
+        ...RIDE,
+        points: [{ lng: 200, lat: 0, altitude: null, timestamp: 1 }],
+      }),
+    ).toBeNull();
+    expect(
+      parseRide({
+        ...RIDE,
+        points: new Array(MAX_RIDE_POINTS + 1).fill(RIDE.points[0]),
+      }),
+    ).toBeNull();
+  });
+
+  it('decodes a list, dropping only the malformed summaries', () => {
+    expect(
+      decodePageEvent(
+        wire({
+          type: 'rides/listed',
+          requestId: 3,
+          rides: [
+            { id: 'a', name: 'A', startTime: 1, stats: STATS },
+            { id: 'b' },
+          ],
+          deletedIds: ['gone', 7],
+        }),
+      ),
+    ).toEqual({
+      type: 'rides/listed',
+      requestId: 3,
+      rides: [{ id: 'a', name: 'A', startTime: 1, stats: STATS }],
+      deletedIds: ['gone'],
+    });
+  });
+
+  it('decodes a loaded ride, a missing one, and results', () => {
+    expect(
+      decodePageEvent(wire({ type: 'rides/loaded', requestId: 1, ride: RIDE })),
+    ).toEqual({
+      type: 'rides/loaded',
+      requestId: 1,
+      ride: RIDE,
+    });
+    expect(
+      decodePageEvent(wire({ type: 'rides/loaded', requestId: 1, ride: null })),
+    ).toEqual({
+      type: 'rides/loaded',
+      requestId: 1,
+      ride: null,
+    });
+    // A corrupt ride is dropped, and the page falls back to its own copy.
+    expect(
+      decodePageEvent(
+        wire({ type: 'rides/loaded', requestId: 1, ride: { id: 'x' } }),
+      ),
+    ).toBeNull();
+    expect(
+      decodePageEvent(
+        wire({
+          type: 'rides/result',
+          requestId: 2,
+          ok: false,
+          error: 'storage',
+        }),
+      ),
+    ).toEqual({
+      type: 'rides/result',
+      requestId: 2,
+      ok: false,
+      error: 'storage',
+    });
+    // An error this page does not know is still a failure.
+    expect(
+      decodePageEvent(
+        wire({ type: 'rides/result', requestId: 2, ok: false, error: 'new' }),
+      ),
+    ).toEqual({ type: 'rides/result', requestId: 2, ok: false });
   });
 });
 

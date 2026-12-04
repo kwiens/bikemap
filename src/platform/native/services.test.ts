@@ -6,6 +6,17 @@ import { PROTOCOL_VERSION, type HostCommand, type PageEvent } from './protocol';
 import { createNativePlatform } from './services';
 import type { BridgeTransport } from './transport';
 
+// The browser's IndexedDB store, which an app without `rides` keeps using.
+const idb = vi.hoisted(() => ({
+  getRideSummaries: vi.fn(async () => [{ id: 'kept-in-idb' }]),
+  loadRide: vi.fn(async () => null),
+  saveRide: vi.fn(async () => {}),
+  renameRide: vi.fn(async () => {}),
+  deleteRide: vi.fn(async () => {}),
+  getStorageUsage: vi.fn(async () => ({ usedKB: 0, totalKB: 0 })),
+}));
+vi.mock('@/utils/ride-storage', () => idb);
+
 const FIX: PositionFix = {
   lng: -121.3,
   lat: 44.05,
@@ -394,5 +405,67 @@ describe('native recording service', () => {
     await expect(recording.sync()).resolves.toBeNull();
     await expect(recording.replay('ride-1', 0)).resolves.toBeNull();
     expect(() => recording.stop('ride-1')).not.toThrow();
+  });
+});
+
+describe('saved rides', () => {
+  const RIDE = {
+    id: 'r1',
+    name: 'Ride',
+    startTime: 1,
+    endTime: 2,
+    points: [],
+    stats: {
+      distance: 0,
+      elapsedTime: 0,
+      movingTime: 0,
+      avgSpeed: 0,
+      maxSpeed: 0,
+      elevationGain: 0,
+      elevationLoss: 0,
+      elevationMin: 0,
+      elevationMax: 0,
+    },
+    bounds: [0, 0, 0, 0] as [number, number, number, number],
+  };
+
+  it('stay in IndexedDB with an app build that lacks the capability', async () => {
+    for (const capabilities of [
+      ALL.capabilities,
+      { ...ALL.capabilities, backgroundRecording: true },
+      { ...ALL.capabilities, rides: false },
+    ]) {
+      const bridge = fakeTransport();
+      const { rides } = createNativePlatform(
+        { protocolVersion: PROTOCOL_VERSION, capabilities },
+        bridge.transport,
+      );
+      await expect(rides.list()).resolves.toEqual([{ id: 'kept-in-idb' }]);
+      await rides.save(RIDE);
+      await rides.rename('r1', 'x');
+      await rides.delete('r1');
+      expect(idb.saveRide).toHaveBeenLastCalledWith(RIDE);
+      expect(idb.renameRide).toHaveBeenLastCalledWith('r1', 'x');
+      expect(idb.deleteRide).toHaveBeenLastCalledWith('r1');
+      expect(bridge.sent.filter((c) => c.type.startsWith('rides/'))).toEqual(
+        [],
+      );
+    }
+  });
+
+  it('go to the host when it claims them, with IndexedDB as the mirror', async () => {
+    const bridge = fakeTransport();
+    const { rides } = createNativePlatform(
+      { ...ALL, capabilities: { ...ALL.capabilities, rides: true } },
+      bridge.transport,
+    );
+    idb.saveRide.mockClear();
+    const saved = rides.save(RIDE);
+    expect(bridge.sent).toEqual([
+      { type: 'rides/save', requestId: 1, ride: RIDE },
+    ]);
+    bridge.emit({ type: 'rides/result', requestId: 1, ok: true });
+    await saved;
+    expect(idb.saveRide).toHaveBeenCalledWith(RIDE);
   });
 });

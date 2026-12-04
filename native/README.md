@@ -246,6 +246,9 @@ elements by visible text; DOM ids and data attributes are not exposed on iOS.
    on the next launch the host marks the ride interrupted and the page turns
    what was stored into its usual crash recovery. See "Ride recording" in
    `../docs/guides/native-shell.md`.
+6. Saved rides live in the app, not only in the WebView: `src/rides/store.ts`
+   answers `rides/*` and the page keeps IndexedDB as a mirror. See "Saved
+   rides" below.
 
 Decisions worth knowing before changing `MapShell`:
 
@@ -265,6 +268,45 @@ Decisions worth knowing before changing `MapShell`:
 - **No `WKAppBoundDomains`.** The page does not register its service worker
   inside the app, so the restriction would buy nothing and would break
   script injection on any page off the list.
+
+## Saved rides
+
+Rides kept only in WebView storage are lost whenever the app's data goes:
+on uninstall, and with Android's "Clear storage". Neither platform documents
+whether WebView storage survives a backup restore. WebKit's source excludes a
+new origin from iOS backups for its first day. Android's restore of WebView
+files is undocumented, and its cloud backup is skipped entirely above
+25 MB. Both platforms treat WebView storage as evictable when the disk runs
+low: Android's WebView refuses `navigator.storage.persist()`, and iOS grants
+it only to `WKAppBoundDomains`, which this app does not use (see
+"Decisions" above). So the app keeps its own copy:
+
+- **Where.** `src/adapters/ride-files.ts` writes one JSON file per ride plus
+  `index.json` to `Documents/rides` (iOS) or `files/rides` (Android), through
+  `expo-file-system`. The logic is in `src/rides/store.ts`, pure and tested
+  against `src/rides/memory-files.ts`. The protocol, and how the page
+  reconciles its IndexedDB mirror with this store (which is also how rides
+  saved before this existed are copied up), is "Saved rides" in
+  `../docs/guides/native-shell.md`.
+- **Why files, not `expo-sqlite`.** A ride is a document that is written once,
+  renamed rarely and always read whole. Files fit that, and the index is a
+  small summary list. `expo-file-system` (58.0.16) is already in the build,
+  while `expo-sqlite` would be a new native module and so a new store build.
+  With files, this can ship to existing installs with `eas update`.
+- **Backed up, on purpose.** These directories are in the rider's own device
+  backups (iCloud or a computer on iOS, Auto Backup and device-to-device
+  transfer on Android). A ride is precise location history, so this was
+  weighed. Excluding it would bring back the loss this store exists to
+  prevent, a new phone included. The backups belong to the rider: iCloud and
+  Android backups are encrypted, and the files are not readable by other
+  apps or shown in Files. Android's cloud backup stops for the whole app past
+  25 MB, roughly a hundred hours of rides. Compressing ride files is the fix
+  if that starts to matter. The recording journal
+  (`src/adapters/journal-files.ts`) is in `Documents` too. It holds only
+  unsaved fixes of a ride in progress, so moving it to a non-backed-up
+  directory is a reasonable follow-up; it is not part of this change.
+- **What still loses rides.** Uninstalling the app deletes these files as
+  well. Only a server copy would survive that, and there is none.
 
 ## First time on a device
 
@@ -294,6 +336,13 @@ Check these first, in a preview build with the page open in `chrome://inspect`
   of a recorded ride does not dip to 0.
 - **Old Android WebViews.** Mapbox GL JS needs WebGL2; a device whose System
   WebView has not been updated may show an empty map.
+- **Saved rides move into the app.** Install a build without `rides` (or use
+  the browser site's data in the same WebView), save a ride, then install
+  this build: the ride list shows it, and `Documents/rides` (download the
+  container from Xcode, or `adb shell run-as … ls files/rides`) holds it.
+  Rename and delete a ride, force-quit, reopen: both stuck. Then clear the
+  WebView's data only (or reinstall over a restored backup) and check that
+  the list comes back from the app.
 - **Background recording.** Nothing about it has run on a device. Work
   through "Checking background recording" below before a store build ships
   with it.
@@ -396,6 +445,10 @@ style, and no Mapbox-only style features (Standard, imports, slots).
 
 ## Not done yet
 
+- **Saved rides on a device.** The store and the copy-up are unit-tested on
+  both sides; nothing has run on a phone (see "First time on a device").
+  The moves into place are not fsynced, and power loss right after a write
+  on either platform is unverified.
 - **Background recording on a device.** Built and unit-tested, never run on
   a phone: see "Checking background recording". It also needs the store
   declarations under "TestFlight and the stores" before a production build.
