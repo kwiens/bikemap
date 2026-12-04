@@ -8,6 +8,7 @@ import {
   faChevronLeft,
   faPencilAlt,
   faCheck,
+  faSave,
 } from '@fortawesome/free-solid-svg-icons';
 import type { RecordedRide } from '@/data/ride';
 import { cn } from '@/lib/utils';
@@ -25,20 +26,54 @@ import { slugify } from '@/utils/string';
 
 interface RideDetailProps {
   ride: RecordedRide;
+  /** An imported GPX that is not in the store yet: it can be renamed and
+   *  saved, but there is nothing to delete or export. */
+  isImported?: boolean;
   onClose: () => void;
   onDeleted: () => void;
+  onSaved?: (ride: RecordedRide) => void;
 }
 
-export function RideDetail({ ride, onClose, onDeleted }: RideDetailProps) {
+export function RideDetail({
+  ride,
+  isImported = false,
+  onClose,
+  onDeleted,
+  onSaved,
+}: RideDetailProps) {
   const [editing, setEditing] = useState(false);
   const [nameInput, setNameInput] = useState(ride.name);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [currentName, setCurrentName] = useState(ride.name);
+  const [isSaving, setIsSaving] = useState(false);
   const { share, rides } = usePlatform();
+  // From the ride itself, so a planned route keeps this view once saved: a
+  // recorded ride of two or more points always has elapsed time.
+  const hasTimes = ride.stats.elapsedTime > 0;
+
+  const handleSave = async () => {
+    if (isSaving) return;
+    setIsSaving(true);
+    const saved = { ...ride, name: currentName };
+    try {
+      await rides.save(saved);
+    } catch {
+      setIsSaving(false);
+      dispatchMapEvent(MAP_EVENTS.TOAST, {
+        message: 'Could not save the ride',
+      });
+      return;
+    }
+    dispatchMapEvent(MAP_EVENTS.TOAST, { message: 'Saved to My Rides' });
+    onSaved?.(saved);
+  };
 
   const handleRename = () => {
     const trimmed = nameInput.trim();
-    if (trimmed && trimmed !== currentName) {
+    if (trimmed && trimmed !== currentName && isImported) {
+      // Not stored yet: the name goes with the save.
+      setCurrentName(trimmed);
+    } else if (trimmed && trimmed !== currentName) {
       const previousName = currentName;
       setCurrentName(trimmed);
       rides.rename(ride.id, trimmed).catch(() => {
@@ -55,7 +90,13 @@ export function RideDetail({ ride, onClose, onDeleted }: RideDetailProps) {
     const outcome = await share.exportFile({
       filename: `${slugify(currentName)}.gpx`,
       mimeType: 'application/gpx+xml',
-      content: buildRideGpx({ name: currentName, points: ride.points }),
+      content: buildRideGpx({
+        name: currentName,
+        points: ride.points,
+        // An untimed route's points carry the time it was imported, which
+        // is not something the file said.
+        includeTimes: hasTimes,
+      }),
     });
     if (outcome === 'failed') {
       dispatchMapEvent(MAP_EVENTS.TOAST, { message: 'Could not export GPX' });
@@ -131,40 +172,77 @@ export function RideDetail({ ride, onClose, onDeleted }: RideDetailProps) {
       </div>
 
       <div className="text-xs text-gray-500 mb-3">
-        {date} at {time}
+        {isImported && !hasTimes
+          ? 'Opened from a GPX file'
+          : `${date} at ${time}`}
+        {isImported && ' · not saved'}
       </div>
 
-      <div className="grid grid-cols-3 gap-2 mb-3">
-        <Stat value={formatDistance(stats.distance)} label="Distance" />
-        <Stat value={formatDuration(stats.elapsedTime)} label="Time" />
-        <Stat value={formatSpeed(stats.avgSpeed)} label="Avg Speed" />
-        <Stat value={formatSpeed(stats.maxSpeed)} label="Max Speed" />
-        <Stat value={formatElevation(stats.elevationGain)} label="Climbing" />
-        <Stat value={formatDuration(stats.movingTime)} label="Moving" />
-      </div>
+      {hasTimes ? (
+        <div className="grid grid-cols-3 gap-2 mb-3">
+          <Stat value={formatDistance(stats.distance)} label="Distance" />
+          <Stat value={formatDuration(stats.elapsedTime)} label="Time" />
+          <Stat value={formatSpeed(stats.avgSpeed)} label="Avg Speed" />
+          {/* An imported GPX carries no speeds, so its maximum is unknown. */}
+          <Stat
+            value={stats.maxSpeed > 0 ? formatSpeed(stats.maxSpeed) : '—'}
+            label="Max Speed"
+          />
+          <Stat value={formatElevation(stats.elevationGain)} label="Climbing" />
+          <Stat value={formatDuration(stats.movingTime)} label="Moving" />
+        </div>
+      ) : (
+        // A planned route has no times, so only its shape has numbers.
+        <div className="grid grid-cols-3 gap-2 mb-3">
+          <Stat value={formatDistance(stats.distance)} label="Distance" />
+          <Stat value={formatElevation(stats.elevationGain)} label="Climbing" />
+          <Stat value={formatElevation(stats.elevationLoss)} label="Descent" />
+        </div>
+      )}
 
-      <div className="flex gap-2">
-        <button
-          type="button"
-          className="flex-1 py-1.5 px-2.5 border border-gray-200 rounded-md bg-white cursor-pointer text-xs font-medium flex items-center justify-center gap-1 transition-colors hover:bg-blue-50 hover:border-blue-500 hover:text-blue-600"
-          onClick={handleExportGpx}
-        >
-          <FontAwesomeIcon icon={faDownload} /> Export GPX
-        </button>
-        <button
-          type="button"
-          className={cn(
-            'flex-1 py-1.5 px-2.5 border border-gray-200 rounded-md bg-white cursor-pointer text-xs font-medium flex items-center justify-center gap-1 transition-colors',
-            confirmDelete
-              ? 'bg-red-500 text-white border-red-500'
-              : 'hover:bg-red-100 hover:border-red-500 hover:text-red-500',
-          )}
-          onClick={handleDelete}
-        >
-          <FontAwesomeIcon icon={faTrash} />{' '}
-          {confirmDelete ? 'Confirm Delete' : 'Delete'}
-        </button>
-      </div>
+      {isImported ? (
+        <div className="flex gap-2">
+          <button
+            type="button"
+            className="flex-1 py-1.5 px-2.5 border border-blue-500 rounded-md bg-blue-500 text-white cursor-pointer text-xs font-medium flex items-center justify-center gap-1 transition-colors hover:bg-blue-600 disabled:opacity-60"
+            onClick={handleSave}
+            disabled={isSaving}
+          >
+            <FontAwesomeIcon icon={faSave} /> Save to My Rides
+          </button>
+          <button
+            type="button"
+            className="flex-1 py-1.5 px-2.5 border border-gray-200 rounded-md bg-white cursor-pointer text-xs font-medium flex items-center justify-center gap-1 transition-colors hover:bg-gray-50"
+            onClick={onClose}
+            disabled={isSaving}
+          >
+            Discard
+          </button>
+        </div>
+      ) : (
+        <div className="flex gap-2">
+          <button
+            type="button"
+            className="flex-1 py-1.5 px-2.5 border border-gray-200 rounded-md bg-white cursor-pointer text-xs font-medium flex items-center justify-center gap-1 transition-colors hover:bg-blue-50 hover:border-blue-500 hover:text-blue-600"
+            onClick={handleExportGpx}
+          >
+            <FontAwesomeIcon icon={faDownload} /> Export GPX
+          </button>
+          <button
+            type="button"
+            className={cn(
+              'flex-1 py-1.5 px-2.5 border border-gray-200 rounded-md bg-white cursor-pointer text-xs font-medium flex items-center justify-center gap-1 transition-colors',
+              confirmDelete
+                ? 'bg-red-500 text-white border-red-500'
+                : 'hover:bg-red-100 hover:border-red-500 hover:text-red-500',
+            )}
+            onClick={handleDelete}
+          >
+            <FontAwesomeIcon icon={faTrash} />{' '}
+            {confirmDelete ? 'Confirm Delete' : 'Delete'}
+          </button>
+        </div>
+      )}
     </div>
   );
 }

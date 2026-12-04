@@ -443,6 +443,11 @@ building it. Everything that touches a device capability goes through
   if the page and the app would show a rider different numbers.
 - **`useKeepAwake(active)`** holds the platform's screen lock; holders are
   counted, so tracking and recording can each hold it.
+- **A file handed to the app** (a GPX opened with it or shared to it) reaches
+  the page through `usePlatform().fileImport`, as untrusted bytes, and is
+  parsed by `parseGpx` (`src/utils/gpx.ts`). Extend that service for any
+  other incoming file rather than adding a second path; see "Imported files"
+  in `docs/guides/native-shell.md`.
 - The GPS watch starts on the first explicit opt-in (locate button or Record),
   never on map load, and stays on for the life of the map once started so a
   rider can turn following off and still see where they are.

@@ -66,6 +66,7 @@ import type { MapFeature } from '@/data/map-features';
 import { bikeNetworkUrl, bikeResources } from '@/data/geo_data';
 import { getBikeRoutes } from '@/data/route-source';
 import { getMountainBikeTrails } from '@/data/trail-source';
+import { peekLaunchAction } from '@/utils/launch-action';
 
 // Main provider component
 export function MapLegendProvider({
@@ -105,6 +106,10 @@ export function MapLegendProvider({
       if (isEmbed) {
         return embedOptions.mode === 'mtb' ? 'trails' : 'routes';
       }
+      // The "Trails near me" shortcut opens on the trails, whatever was
+      // last chosen; the map (Map.tsx) takes the action and follows the
+      // rider.
+      if (peekLaunchAction('trails-near-me')) return 'trails';
       const saved = getSetting('activeTab');
       if (saved === 'routes' && hasRoutesSection) return saved;
       if (saved === 'trails') return saved;
