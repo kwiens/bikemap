@@ -85,9 +85,68 @@ export interface Shortcut {
 
 export const SHORTCUTS = shortcutData as readonly Shortcut[];
 
+/** The query parameter that carries a launch action. */
+const LAUNCH_ACTION_PARAM = 'action';
+
 /** The link a shortcut opens, in the app's own scheme. */
 export function shortcutLink(scheme: string, action: LaunchAction): string {
-  return `${scheme}:///?action=${action}`;
+  return `${scheme}:///?${LAUNCH_ACTION_PARAM}=${action}`;
+}
+
+/**
+ * `url` without its launch action, for a WebView that is started again at a
+ * page that has already loaded once. The page removes `?action=` from its own
+ * address when it acts on it, but the app's copy of the start URL keeps it,
+ * and a WebView restarted there (after its web process died) would run the
+ * action again: a second Record shortcut ride. Every other part of the URL
+ * is kept as written.
+ *
+ * Plain string work rather than `URL`: React Native's `URL` is a partial
+ * polyfill that rewrites some URLs it is given.
+ */
+export function withoutLaunchAction(url: string): string {
+  const hashAt = url.indexOf('#');
+  const beforeHash = hashAt === -1 ? url : url.slice(0, hashAt);
+  const hash = hashAt === -1 ? '' : url.slice(hashAt);
+  const queryAt = beforeHash.indexOf('?');
+  if (queryAt === -1) return url;
+  const pairs = beforeHash.slice(queryAt + 1).split('&');
+  const kept = pairs.filter(
+    (pair) => parameterName(pair) !== LAUNCH_ACTION_PARAM,
+  );
+  if (kept.length === pairs.length) return url;
+  const query = kept.length > 0 ? `?${kept.join('&')}` : '';
+  return `${beforeHash.slice(0, queryAt)}${query}${hash}`;
+}
+
+/**
+ * Where a WebView that replaces one whose web process died starts: a link
+ * that arrived meanwhile, otherwise the page the old one started at. Once
+ * that page has loaded, it has acted on its launch action, so the action is
+ * left out; a page that never loaded has not, and keeps it.
+ */
+export function restartUrl(
+  startUrl: string,
+  {
+    pendingLink,
+    hasStartUrlLoaded,
+  }: {
+    pendingLink: string | null;
+    hasStartUrlLoaded: boolean;
+  },
+): string {
+  if (pendingLink) return pendingLink;
+  return hasStartUrlLoaded ? withoutLaunchAction(startUrl) : startUrl;
+}
+
+/** A query pair's name, decoded as `URLSearchParams` (and the page) would. */
+function parameterName(pair: string): string {
+  const name = pair.split('=', 1)[0].replace(/\+/g, ' ');
+  try {
+    return decodeURIComponent(name);
+  } catch {
+    return name;
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -133,6 +192,26 @@ export function incomingLink(
   }
   const url = siteUrlForLink(link, target);
   return url ? { kind: 'page', url } : null;
+}
+
+/**
+ * The files a launch hands the app to import: the file it was opened with,
+ * and on Android any share that started it.
+ *
+ * An Android share is collected whatever the launch link says. A share
+ * intent carries its file in `EXTRA_STREAM` and has no link of its own;
+ * expo-sharing gives it `<scheme>://expo-sharing` while the activity is
+ * created, but expo-linking has already read the intent (it is registered
+ * first), so a cold start reports no launch link at all. A launch link that
+ * did name the share changes nothing: `takeSharedFileUris` hands each share
+ * over once and is empty when there is none (and on iOS).
+ */
+export function launchFileUris(
+  launch: IncomingLink | null,
+  takeSharedFileUris: () => string[],
+): string[] {
+  const opened = launch?.kind === 'file' ? [launch.uri] : [];
+  return [...opened, ...takeSharedFileUris()];
 }
 
 /**

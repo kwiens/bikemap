@@ -47,6 +47,7 @@ import { readIncomingFile } from './import/incoming-file';
 import { safeAreaScript } from './bridge/safe-area';
 import { isCancelledLoad, isOfflineError } from './network-errors';
 import { appVariant, appVersion } from './runtime';
+import { launchFileUris, restartUrl } from './links';
 import { incomingLinkFor, isSiteUrl, site } from './site';
 import {
   playStoreUrls,
@@ -158,6 +159,10 @@ export function MapShell() {
   // A file the app was launched with is imported once, however often the
   // effect below runs.
   const isLaunchLinkHandledRef = useRef(false);
+  // Whether the current WebView has started a document, and with it acted
+  // on any launch action in `startUrl`. A restart then leaves the action
+  // out (`restartUrl`).
+  const hasStartUrlLoadedRef = useRef(false);
   // Bumped to throw the WebView away and mount a new one: the only recovery
   // from a dead web process on Android, and a clean one on iOS.
   const [webViewGeneration, setWebViewGeneration] = useState(0);
@@ -265,6 +270,7 @@ export function MapShell() {
       }
       if (!canNavigateRef.current) {
         canGoBackRef.current = false;
+        hasStartUrlLoadedRef.current = false;
         setFailure(null);
         setIsLoading(true);
         setStartUrl(page);
@@ -280,30 +286,36 @@ export function MapShell() {
       discardInboxCopy(uri);
       hostRef.current?.fileReceived(pending);
     };
-    const handleLink = (link: string, isLaunch: boolean) => {
+    const handleLink = (link: string) => {
       const incoming = incomingLinkFor(link);
       if (!incoming) return;
       if (incoming.kind === 'file') {
         void importFile(incoming.uri);
       } else if (incoming.kind === 'share') {
         for (const uri of takeSharedFileUris()) void importFile(uri);
-      } else if (!isLaunch) {
+      } else {
         openPage(incoming.url);
       }
     };
 
+    // The launch link's page is already where the WebView starts. Its files,
+    // and an Android share (which a cold start reports with no link), are
+    // imported here.
     if (!isLaunchLinkHandledRef.current) {
       isLaunchLinkHandledRef.current = true;
-      if (launch.link) handleLink(launch.link, true);
+      const incoming = launch.link ? incomingLinkFor(launch.link) : null;
+      for (const uri of launchFileUris(incoming, takeSharedFileUris)) {
+        void importFile(uri);
+      }
     }
 
     const linkSubscription = Linking.addEventListener('url', ({ url }) =>
-      handleLink(url, false),
+      handleLink(url),
     );
     // An iOS quick action chosen while the app runs.
     const stopShortcuts = onShortcut(() => {
       const shortcut = takeShortcutLink();
-      if (shortcut) handleLink(shortcut, false);
+      if (shortcut) handleLink(shortcut);
     });
     return () => {
       linkSubscription.remove();
@@ -317,9 +329,15 @@ export function MapShell() {
   useEffect(() => {
     if (!isWebProcessDead) return;
     const restart = () => {
-      const link = pendingLinkRef.current;
+      const pendingLink = pendingLinkRef.current;
       pendingLinkRef.current = null;
-      if (link) setStartUrl(link);
+      // A Record shortcut's start page, opened again, would start a second
+      // ride (its first may even be finished).
+      const hasStartUrlLoaded = hasStartUrlLoadedRef.current;
+      hasStartUrlLoadedRef.current = false;
+      setStartUrl((current) =>
+        restartUrl(current, { pendingLink, hasStartUrlLoaded }),
+      );
       // The new WebView starts with no history to go back through.
       canGoBackRef.current = false;
       setIsWebProcessDead(false);
@@ -381,6 +399,7 @@ export function MapShell() {
     // fires for history changes inside one document; see document-start.ts.)
     const documentStart = readDocumentStart(data);
     if (documentStart) {
+      hasStartUrlLoadedRef.current = true;
       hostRef.current?.pageReloaded();
       // Android can run the document-start injection after the page's own
       // scripts, and the insets may have changed since it was built.

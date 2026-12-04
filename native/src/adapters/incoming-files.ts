@@ -2,10 +2,14 @@
 // `content:` URI (opened with the app) or a share intent that expo-sharing
 // holds; iOS copies the document into Documents/Inbox and passes its URL.
 
-import { File, FileMode } from 'expo-file-system';
+import { Directory, File, FileMode, Paths } from 'expo-file-system';
 import * as Sharing from 'expo-sharing';
 import { Platform } from 'react-native';
-import type { FileSource } from '../import/incoming-file';
+import {
+  readFileStart,
+  type ByteAccess,
+  type FileSource,
+} from '../import/incoming-file';
 
 export const expoFileSource: FileSource = {
   size(uri) {
@@ -24,32 +28,55 @@ export const expoFileSource: FileSource = {
       return null;
     }
   },
-  async read(uri, maxBytes) {
-    const handle = new File(uri).open(FileMode.ReadOnly);
-    try {
-      // A provider backed by a pipe can return less than asked before the
-      // end, so read until it returns nothing or the bound is reached. Each
-      // pass reads at least one byte, so this ends within maxBytes passes.
-      const chunks: Uint8Array[] = [];
-      let total = 0;
-      while (total < maxBytes) {
-        const chunk = await handle.readBytes(maxBytes - total);
-        if (chunk.length === 0) break;
-        chunks.push(chunk);
-        total += chunk.length;
-      }
-      const bytes = new Uint8Array(total);
-      let offset = 0;
-      for (const chunk of chunks) {
-        bytes.set(chunk, offset);
-        offset += chunk.length;
-      }
-      return bytes;
-    } finally {
-      handle.close();
-    }
+  read(uri, maxBytes) {
+    return readFileStart(uri, maxBytes, fileAccess);
   },
 };
+
+let copyCount = 0;
+let hasClearedCopies = false;
+
+const fileAccess: ByteAccess = {
+  open(uri) {
+    return new File(uri).open(FileMode.ReadOnly);
+  },
+  async copy(uri) {
+    // expo-file-system copies a provider's file as a stream when its
+    // descriptor is a pipe (fsops/Utilities.kt, `copyFileViaChannel`).
+    copyCount += 1;
+    const copy = new File(copyDirectory(), `${Date.now()}-${copyCount}`);
+    const discard = () => {
+      try {
+        if (copy.exists) copy.delete();
+      } catch {
+        // Left in the cache, for the next run or the system to clear.
+      }
+    };
+    try {
+      await new File(uri).copy(copy);
+    } catch (error) {
+      discard();
+      throw error;
+    }
+    return { uri: copy.uri, discard };
+  },
+};
+
+/** Copies of files being read, in their own cache subdirectory. One left by
+ *  a run that ended mid-read is cleared on the next run's first copy. */
+function copyDirectory(): Directory {
+  const directory = new Directory(Paths.cache, 'bikemap-imports');
+  if (!hasClearedCopies) {
+    hasClearedCopies = true;
+    try {
+      if (directory.exists) directory.delete();
+    } catch {
+      // Cleared another time.
+    }
+  }
+  directory.create({ idempotent: true, intermediates: true });
+  return directory;
+}
 
 /**
  * The files of the share that opened the app on Android, then forgotten:

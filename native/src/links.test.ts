@@ -1,9 +1,17 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   LAUNCH_ACTIONS,
   isLaunchAction,
 } from '@bikemap/platform/native/protocol';
-import { SHORTCUTS, incomingLink, shortcutLink, siteUrlForLink } from './links';
+import {
+  SHORTCUTS,
+  incomingLink,
+  launchFileUris,
+  restartUrl,
+  shortcutLink,
+  siteUrlForLink,
+  withoutLaunchAction,
+} from './links';
 
 const ORIGIN = 'https://www.bikechatt.com';
 const TARGET = {
@@ -150,5 +158,126 @@ describe('incomingLink', () => {
     for (const link of ['javascript:alert(1)', 'https://evil.example/', '']) {
       expect(incomingLink(link, android)).toBeNull();
     }
+  });
+});
+
+describe('launchFileUris', () => {
+  const sharedOnce = (uris: string[]) => {
+    let pending = uris;
+    return vi.fn(() => {
+      const taken = pending;
+      pending = [];
+      return taken;
+    });
+  };
+  const SHARED = 'content://com.android.providers.media.documents/document/7';
+
+  it('collects an Android share that started the app with no launch link', () => {
+    // A cold ACTION_SEND: expo-linking read the intent before expo-sharing
+    // gave it a link, so there is none.
+    const take = sharedOnce([SHARED]);
+    expect(launchFileUris(null, take)).toEqual([SHARED]);
+    expect(take).toHaveBeenCalledOnce();
+  });
+
+  it('collects the share once when the launch link names it', () => {
+    const take = sharedOnce([SHARED]);
+    expect(launchFileUris({ kind: 'share' }, take)).toEqual([SHARED]);
+    // The live `url` event for the same share then finds nothing.
+    expect(take()).toEqual([]);
+  });
+
+  it('imports the file the app was opened with', () => {
+    const uri =
+      'content://com.android.providers.downloads.documents/document/42';
+    expect(launchFileUris({ kind: 'file', uri }, () => [])).toEqual([uri]);
+  });
+
+  it('imports nothing for a page or no launch at all', () => {
+    expect(
+      launchFileUris(
+        { kind: 'page', url: 'https://www.bikechatt.com/' },
+        () => [],
+      ),
+    ).toEqual([]);
+    expect(launchFileUris(null, () => [])).toEqual([]);
+  });
+});
+
+describe('withoutLaunchAction', () => {
+  it.each([
+    // A cold Record shortcut's start page, which a restarted WebView must
+    // not open again.
+    ['https://www.bikechatt.com/?action=record', 'https://www.bikechatt.com/'],
+    [
+      'https://www.bikechatt.com/?action=trails-near-me#map',
+      'https://www.bikechatt.com/#map',
+    ],
+    [
+      'https://www.bikechatt.com/trail/x?tab=mtb&action=record&q=a%20b',
+      'https://www.bikechatt.com/trail/x?tab=mtb&q=a%20b',
+    ],
+    // Every spelling the page itself would read as the action.
+    [
+      'https://www.bikechatt.com/?act%69on=record',
+      'https://www.bikechatt.com/',
+    ],
+    [
+      'https://www.bikechatt.com/?action=record&action=trails-near-me&x=1',
+      'https://www.bikechatt.com/?x=1',
+    ],
+    ['https://www.bikechatt.com/?action', 'https://www.bikechatt.com/'],
+  ])('%s → %s', (url, expected) => {
+    expect(withoutLaunchAction(url)).toBe(expected);
+  });
+
+  it.each([
+    'https://www.bikechatt.com/',
+    'https://www.bikechatt.com/about?tab=mtb',
+    'https://www.bikechatt.com/?actions=1&reaction=2',
+    'https://www.bikechatt.com/#?action=record',
+    'https://www.bikechatt.com/?q=%E0%A4%A',
+  ])('leaves %s as written', (url) => {
+    expect(withoutLaunchAction(url)).toBe(url);
+  });
+
+  it('matches what the page removes from its own address', () => {
+    for (const shortcut of SHORTCUTS) {
+      const start = siteUrlForLink(
+        shortcutLink('bikechatt', shortcut.action),
+        TARGET,
+      );
+      expect(start).not.toBeNull();
+      const url = new URL(withoutLaunchAction(start as string));
+      expect(url.searchParams.has('action')).toBe(false);
+    }
+  });
+});
+
+describe('restartUrl', () => {
+  const RECORD = 'https://www.bikechatt.com/?action=record';
+
+  it('does not start a second ride after a cold Record shortcut', () => {
+    // Cold-launched with Record, the ride finished, then the web process
+    // died: the new WebView opens the map, not the shortcut.
+    expect(
+      restartUrl(RECORD, { pendingLink: null, hasStartUrlLoaded: true }),
+    ).toBe('https://www.bikechatt.com/');
+  });
+
+  it('keeps the action of a start page that never loaded', () => {
+    expect(
+      restartUrl(RECORD, { pendingLink: null, hasStartUrlLoaded: false }),
+    ).toBe(RECORD);
+  });
+
+  it('starts at a link that arrived while the process was dead', () => {
+    // A shortcut chosen then has not run yet.
+    expect(
+      restartUrl('https://www.bikechatt.com/', {
+        pendingLink: RECORD,
+        hasStartUrlLoaded: true,
+      }),
+    ).toBe(RECORD);
   });
 });

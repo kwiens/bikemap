@@ -22,6 +22,84 @@ export interface FileSource {
   read(uri: string, maxBytes: number): Promise<Uint8Array>;
 }
 
+/** A file open for reading, each read continuing where the last stopped. */
+export interface ByteReader {
+  /** Up to `length` bytes; fewer before the end is possible, none at it. */
+  readBytes(length: number): Promise<Uint8Array>;
+  close(): void;
+}
+
+/** How `readFileStart` reaches a file's bytes. */
+export interface ByteAccess {
+  /** Opens the file where it is. expo-file-system's reader seeks before
+   *  every read, so a file a provider serves through a pipe or a socket
+   *  fails here or on its first read. */
+  open(uri: string): ByteReader;
+  /** A private copy of the file, read once from start to end without
+   *  seeking, for `open` to read instead; `discard` deletes it. */
+  copy(uri: string): Promise<{ uri: string; discard(): void }>;
+}
+
+/**
+ * At most `maxBytes` bytes from the start of the file (`FileSource.read`).
+ *
+ * Android providers may serve a `content:` URI as a pipe or a socket
+ * (`ContentResolver.openFileDescriptor`), which cannot seek, so the file is
+ * read in place only when that works. Otherwise it is copied and the copy is
+ * read: the bound on what is read into memory is the same either way. The
+ * copy is only made after `readIncomingFile` has checked the reported size,
+ * so it is only larger than the bound when the provider misreports it.
+ * A file that reads as empty in place is tried as a copy too, in case its
+ * reader took a pipe for an empty file.
+ */
+export async function readFileStart(
+  uri: string,
+  maxBytes: number,
+  access: ByteAccess,
+): Promise<Uint8Array> {
+  try {
+    const bytes = await readUpTo(access.open(uri), maxBytes);
+    if (bytes.length > 0) return bytes;
+  } catch {
+    // Not seekable, or not readable at all: the copy will tell which.
+  }
+  const copy = await access.copy(uri);
+  try {
+    return await readUpTo(access.open(copy.uri), maxBytes);
+  } finally {
+    copy.discard();
+  }
+}
+
+/** Reads until the file ends or `maxBytes` have been read, then closes it. */
+async function readUpTo(
+  reader: ByteReader,
+  maxBytes: number,
+): Promise<Uint8Array> {
+  try {
+    // A reader can return less than asked before the end, so read until it
+    // returns nothing or the bound is reached. Each pass reads at least one
+    // byte, so this ends within maxBytes passes.
+    const chunks: Uint8Array[] = [];
+    let total = 0;
+    while (total < maxBytes) {
+      const chunk = await reader.readBytes(maxBytes - total);
+      if (chunk.length === 0) break;
+      chunks.push(chunk);
+      total += chunk.length;
+    }
+    const bytes = new Uint8Array(total);
+    let offset = 0;
+    for (const chunk of chunks) {
+      bytes.set(chunk, offset);
+      offset += chunk.length;
+    }
+    return bytes;
+  } finally {
+    reader.close();
+  }
+}
+
 /** What the page receives for one file: its bytes, or why there are none. */
 export type PendingImport =
   | { kind: 'file'; file: IncomingFile }

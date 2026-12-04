@@ -406,10 +406,18 @@ unsaved ride with "Save to My Rides".
   other binary files too and the page turns those away). `file:` links are
   refused on Android: from another app they could name this app's own files.
 - **Android, share sheet**: `expo-sharing`'s config plugin (Android only)
-  adds the SEND filter; the app reopens with `bikechatt://expo-sharing`, and
+  adds the SEND filter; a running app gets `bikechatt://expo-sharing`, and
   `takeSharedFileUris` reads the shared `content:` URIs from the module, then
-  clears them. The module's "resolved" payloads are not used: they copy the
-  whole file to the cache with no size bound.
+  clears them. A cold start has no launch link for a share (expo-linking
+  reads the intent before expo-sharing gives it that link), so `MapShell`
+  takes any waiting share at startup regardless (`launchFileUris`). The
+  module's "resolved" payloads are not used: they copy the whole file to the
+  cache with no size bound.
+- **Android, streamed files**: a provider may serve a `content:` URI as a
+  pipe, which expo-file-system's `FileHandle` cannot read (it seeks first).
+  Such a file is copied, after the size check, into
+  `cache/bikemap-imports/` as a stream, read with the same bound, and
+  deleted (`readFileStart`).
 - **iOS, Files and the share sheet**: `CFBundleDocumentTypes` for
   `com.topografix.gpx` (declared under `UTImportedTypeDeclarations`), with
   `LSSupportsOpeningDocumentsInPlace` false. iOS copies the file into
