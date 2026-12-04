@@ -194,6 +194,35 @@ export function removeStrayTrailDataFromStyle(
   return removeStyleData(style, STYLE_STRAY_LAYER_IDS, STYLE_STRAY_TILESET_IDS);
 }
 
+/**
+ * Drop imported basemaps (Mapbox Standard's `basemap` import) from a style
+ * that paints its own basemap.
+ *
+ * The Studio style is a classic style (its own background, roads, labels)
+ * that also imports all of Standard underneath. The classic layers cover
+ * Standard almost completely, but Mapbox still evaluates and draws Standard's
+ * ~190 layers, 3D trees, buildings and landmarks every frame: 341 layers in
+ * the render order instead of ~150. Measured in the app's WebView on an
+ * Android emulator at 4x CPU throttling, removing it took panning from 17.7
+ * to 31.2 fps and pinch-zoom from 15.5 to 30.5 fps (median of 6 interleaved
+ * runs each). What it costs on screen: Standard's faint 3D building outlines
+ * at street zoom, which the classic style's own (hidden) building layer does
+ * not replace.
+ *
+ * A style with no background layer of its own relies on its imports to draw
+ * the basemap, so it is returned unchanged.
+ */
+export function removeOverdrawnBasemapImports(
+  style: mapboxgl.StyleSpecification,
+): mapboxgl.StyleSpecification {
+  const paintsOwnBasemap = style.layers.some(
+    (layer) => layer.type === 'background',
+  );
+  if (!paintsOwnBasemap || !style.imports?.length) return style;
+  const { imports: _overdrawn, ...withoutImports } = style;
+  return withoutImports;
+}
+
 /** Fetch the optimized Studio style once and prune data unused by this city. */
 export async function loadOptimizedMapStyle(
   provider: Pick<MapProviderConfig, 'accessToken' | 'styleApiUrl' | 'styleUrl'>,
@@ -229,6 +258,7 @@ export async function loadOptimizedMapStyle(
     }
     let style = (await response.json()) as mapboxgl.StyleSpecification;
     style = removeStrayTrailDataFromStyle(style);
+    style = removeOverdrawnBasemapImports(style);
     if (pruneStudioRoutes) style = removeStyleOwnedBikeRoutes(style);
     return style;
   } catch (error) {
