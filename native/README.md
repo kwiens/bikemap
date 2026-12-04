@@ -444,6 +444,14 @@ Verified on the Android emulator (API 36, a release build of the
   Files cold and warm: the track opens; a file that is not a GPX gets
   "… is not a GPX file"; a 6.9 MB file is refused by the app without being
   read ("… is too large to open (the limit is 5 MB)").
+- After the PR #176 review fixes (release build of the `development`
+  variant, Android 16): a GPX shared from Files to the app while it was not
+  running opened with its track and chart (before, a cold share was
+  dropped). A GPX served through a pipe by a test provider
+  (`ParcelFileDescriptor.createPipe()`, shared cold) opened the same way.
+  A cold "Record a ride", finished, then a renderer crash (DevTools
+  `Page.crash`) reloaded the page without `?action=record` and started no
+  second ride.
 - Files and Downloads report a `.gpx` as `application/octet-stream`, which
   is why that type is in `GPX_MIME_TYPES`.
 
