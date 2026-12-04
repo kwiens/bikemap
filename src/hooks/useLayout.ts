@@ -14,21 +14,68 @@ import { setSetting } from '@/utils/settings';
  * mirrors state from them any more.
  *
  * The two panels are mutually exclusive: opening one closes the other.
+ *
+ * On a phone the panels are bottom sheets sharing one slot at the bottom of
+ * the screen, and the elevation pane is a sheet too. Which one shows there
+ * follows from this state (`bottomSheetFor`): the elevation pane reports
+ * whether it has something to show through `setProfileShown`, which, unlike
+ * the two panels, is not a choice the rider makes and dispatches nothing.
  */
 export interface LayoutState {
   sidebarOpen: boolean;
   ridesPanelOpen: boolean;
+  /** The elevation pane has a profile and is not collapsed. */
+  profileShown: boolean;
+}
+
+/** The sheet in the phone layout's bottom slot. */
+export type BottomSheetSlot = 'menu' | 'rides' | 'profile';
+
+/**
+ * The rides panel wins, then an open map menu, then a profile; with none of
+ * those the map menu rests at its peek.
+ */
+export function bottomSheetFor(layout: LayoutState): BottomSheetSlot {
+  if (layout.ridesPanelOpen) return 'rides';
+  if (layout.sidebarOpen) return 'menu';
+  if (layout.profileShown) return 'profile';
+  return 'menu';
 }
 
 /** Viewport widths below Tailwind's `md` breakpoint lay the panels out as
- *  full-height overlays that close after a selection or an outside tap. */
+ *  bottom sheets that drop to their peek after a selection or an outside tap. */
 const MOBILE_MAX_WIDTH_PX = 767;
 
-export function isMobileViewport(): boolean {
-  return window.innerWidth <= MOBILE_MAX_WIDTH_PX;
+let mobileQuery: MediaQueryList | null | undefined;
+
+/**
+ * The phone breakpoint as a media query, where the environment has one
+ * (jsdom does not). Reading it never forces layout, unlike `innerWidth`,
+ * which flushes pending style when a sheet has just moved.
+ */
+export function mobileViewportQuery(): MediaQueryList | null {
+  if (mobileQuery === undefined) {
+    mobileQuery =
+      typeof window.matchMedia === 'function'
+        ? window.matchMedia(`(max-width: ${MOBILE_MAX_WIDTH_PX}px)`)
+        : null;
+  }
+  return mobileQuery;
 }
 
-let state: LayoutState = { sidebarOpen: true, ridesPanelOpen: false };
+export function isMobileViewport(): boolean {
+  return (
+    mobileViewportQuery()?.matches ?? window.innerWidth <= MOBILE_MAX_WIDTH_PX
+  );
+}
+
+const INITIAL_STATE: LayoutState = {
+  sidebarOpen: true,
+  ridesPanelOpen: false,
+  profileShown: false,
+};
+
+let state: LayoutState = INITIAL_STATE;
 const listeners = new Set<() => void>();
 
 function emit() {
@@ -41,7 +88,7 @@ function emit() {
  * render, before any consumer reads; tests call it to reset between cases.
  */
 export function initLayout(initial: Partial<LayoutState> = {}): void {
-  state = { sidebarOpen: true, ridesPanelOpen: false, ...initial };
+  state = { ...INITIAL_STATE, ...initial };
 }
 
 export function getLayout(): LayoutState {
@@ -85,6 +132,12 @@ export function setRidesPanelOpen(open: boolean): void {
   state = { ...state, ridesPanelOpen: open };
   emit();
   dispatchMapEvent(MAP_EVENTS.RIDES_PANEL_TOGGLE, { isOpen: open });
+}
+
+export function setProfileShown(shown: boolean): void {
+  if (state.profileShown === shown) return;
+  state = { ...state, profileShown: shown };
+  emit();
 }
 
 export function toggleRidesPanel(): void {

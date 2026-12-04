@@ -44,6 +44,7 @@ import {
   BIKE_NETWORK_SOURCE_ID,
 } from '@/data/bike-network';
 import { parseGeographicBounds } from '@/utils/geographic-bounds';
+import { getSheetInset } from '@/utils/sheet-inset';
 
 // --- Shared layer plumbing ----------------------------------------------------
 
@@ -447,15 +448,46 @@ export function updateRouteOpacity(
   });
 }
 
+const BOUNDS_PADDING_PX = 60;
+
 export function flyToBounds(
   map: mapboxgl.Map,
   bounds: mapboxgl.LngLatBounds,
+  { durationMs = 1000 }: { durationMs?: number } = {},
 ): void {
   map.fitBounds(bounds, {
-    padding: 60,
-    duration: 1000,
+    ...boundsPadding(map),
+    duration: durationMs,
     essential: true,
   });
+}
+
+/**
+ * Padding for fitting bounds into the part of the map a phone bottom sheet
+ * leaves visible. Without a sheet it is the uniform padding the map always
+ * used. With one, the padding is passed per call and not retained
+ * (`retainPadding: false`): the sheet moves on its own, and a retained
+ * bottom padding would go stale and push every later camera move off-centre.
+ */
+export function boundsPadding(
+  map: mapboxgl.Map,
+): Pick<mapboxgl.EasingOptions, 'padding' | 'retainPadding'> {
+  const insetPx = getSheetInset();
+  if (insetPx <= 0) return { padding: BOUNDS_PADDING_PX };
+  // Leave the bounds at least a sliver of height on a very short map.
+  const maxBottom = Math.max(
+    BOUNDS_PADDING_PX,
+    map.getContainer().clientHeight - BOUNDS_PADDING_PX * 2 - 40,
+  );
+  return {
+    padding: {
+      top: BOUNDS_PADDING_PX,
+      left: BOUNDS_PADDING_PX,
+      right: BOUNDS_PADDING_PX,
+      bottom: Math.min(maxBottom, BOUNDS_PADDING_PX + insetPx),
+    },
+    retainPadding: false,
+  };
 }
 
 export function calculateRouteBounds(

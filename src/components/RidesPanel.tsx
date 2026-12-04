@@ -15,6 +15,9 @@ import {
   useLayout,
 } from '@/hooks/useLayout';
 import { useOutsideTap } from '@/hooks/useOutsideTap';
+import { useIsPhone } from '@/hooks/useIsPhone';
+import { BottomSheet, type SheetSnap } from '@/components/sheet/BottomSheet';
+import { useBackDismiss } from '@/components/sheet/sheet-history';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
 import {
   faTimes,
@@ -39,6 +42,9 @@ const PulseDot = memo(function PulseDot() {
 
 export function RidesPanel() {
   const { ridesPanelOpen: isOpen, sidebarOpen } = useLayout();
+  const isPhone = useIsPhone();
+  // How far the phone sheet is open; it opens at half.
+  const [sheetSnap, setSheetSnap] = useState<SheetSnap>('half');
   const panelId = useId();
   const selection = useMapSelection();
   const { selectRide, select, get, showSavedRide } = useMapSelectionStore();
@@ -119,6 +125,27 @@ export function RidesPanel() {
     closeOnMobile,
   );
 
+  // The back button closes the phone sheet.
+  useBackDismiss('rides-panel', isPhone && isOpen, () =>
+    setRidesPanelOpen(false),
+  );
+
+  const handleSheetSnap = useCallback((snap: SheetSnap | 'closed') => {
+    if (snap === 'closed') {
+      setRidesPanelOpen(false);
+      return;
+    }
+    setSheetSnap(snap);
+    setRidesPanelOpen(true);
+  }, []);
+
+  // Each time the sheet opens it starts at half.
+  const [wasOpen, setWasOpen] = useState(isOpen);
+  if (wasOpen !== isOpen) {
+    setWasOpen(isOpen);
+    if (isOpen) setSheetSnap('half');
+  }
+
   const handleRideSelect = useCallback(
     (rideId: string) => {
       if (isRecording) return;
@@ -178,6 +205,108 @@ export function RidesPanel() {
   }, [handleRecordClick, isRecording, isRestored]);
 
   useGpxImport(isRecording);
+
+  const title = (
+    <h2 className="m-0 text-base font-semibold text-gray-700">My Rides</h2>
+  );
+
+  const history = (
+    <>
+      {hasRecovery && !isRecording && (
+        <div className="mb-3 p-3 bg-amber-50 border border-amber-200 rounded-lg text-sm">
+          <p className="font-medium text-amber-800 mb-2">
+            Unfinished ride found
+          </p>
+          <div className="flex gap-2">
+            <button
+              type="button"
+              className="flex-1 px-3 py-1.5 bg-green-500 text-white rounded text-xs font-medium hover:bg-green-600"
+              onClick={handleContinueRide}
+              disabled={isRideActionPending}
+            >
+              Continue
+            </button>
+            <button
+              type="button"
+              className="flex-1 px-3 py-1.5 bg-amber-500 text-white rounded text-xs font-medium hover:bg-amber-600"
+              onClick={handleRecoverRide}
+              disabled={isRideActionPending}
+            >
+              Save it
+            </button>
+            <button
+              type="button"
+              className="flex-1 px-3 py-1.5 bg-white border border-gray-200 rounded text-xs font-medium text-gray-600 hover:bg-gray-50"
+              onClick={dismissRecovery}
+              disabled={isRideActionPending}
+            >
+              Discard
+            </button>
+          </div>
+        </div>
+      )}
+      <RideHistory
+        selectedRide={selection?.kind === 'ride' ? selection.ride : null}
+        isSelectedRideImported={
+          selection?.kind === 'ride' && Boolean(selection.isImported)
+        }
+        onImportedRideSaved={showSavedRide}
+        pendingRideId={
+          selection?.kind === 'ride' && !selection.ride
+            ? selection.rideId
+            : undefined
+        }
+        onRideDeselect={() => {
+          if (get() === selection) select(null);
+        }}
+        onRideSelect={handleRideSelect}
+        isRecording={isRecording}
+      />
+    </>
+  );
+
+  const controls = isRecording ? (
+    <div className="flex flex-col gap-2.5">
+      <div className="flex justify-between text-center">
+        <RecordingStat value={formatElapsed(elapsedTime)} label="Time" />
+        <RecordingStat value={formatDistance(liveDistance)} label="Distance" />
+        <RecordingStat
+          value={formatElevation(liveElevationGain)}
+          label="Climbing"
+        />
+      </div>
+      <div className="flex gap-2">
+        <button
+          type="button"
+          className="flex-1 p-2.5 rounded-lg text-sm font-semibold cursor-pointer border-none transition-colors bg-gray-100 text-gray-700 hover:bg-gray-200"
+          onClick={isPaused ? resumeRecording : pauseRecording}
+        >
+          {isPaused ? 'Resume' : 'Pause'}
+        </button>
+        <button
+          type="button"
+          className="flex-1 p-2.5 rounded-lg text-sm font-semibold cursor-pointer border-none transition-colors bg-red-500 text-white hover:bg-red-600"
+          onClick={handleRecordClick}
+          disabled={isRideActionPending}
+        >
+          Finish
+        </button>
+      </div>
+      <p className="text-[11px] text-gray-400 text-center mt-1 leading-tight">
+        Keep your phone on to track GPS. The screen will stay on.
+      </p>
+    </div>
+  ) : (
+    <button
+      type="button"
+      className="w-full flex items-center gap-2 py-5 px-3.5 border border-gray-200 rounded-lg bg-white cursor-pointer text-[15px] font-medium text-gray-700 transition-colors hover:bg-gray-50"
+      onClick={handleRecordClick}
+      disabled={isRideActionPending}
+    >
+      <div className="w-3 h-3 rounded-full bg-red-500 shrink-0" />
+      <span>Record a Ride</span>
+    </button>
+  );
 
   return (
     <>
@@ -243,128 +372,56 @@ export function RidesPanel() {
         </div>
       )}
 
-      {/* Panel */}
-      <div
-        id={panelId}
-        ref={panelRef}
-        inert={!isOpen}
-        className={cn(
-          'fixed top-0 right-0 h-full w-[calc(280px+var(--safe-right))] pr-[var(--safe-right)] bg-white shadow-[-2px_0_5px_rgba(0,0,0,0.1)] z-950 overflow-hidden transition-transform duration-300 ease-in-out flex flex-col',
-          'max-md:w-full max-md:max-w-[calc(320px+var(--safe-right))]',
-          isOpen ? 'translate-x-0' : 'translate-x-full pointer-events-none',
-        )}
-      >
-        <div className="px-4 pb-2 border-b border-gray-200 pt-[calc(1rem+var(--safe-top))]">
-          <h2 className="m-0 text-base font-semibold text-gray-700">
-            My Rides
-          </h2>
-        </div>
-
-        <div className="relative flex-1 overflow-y-auto px-4 py-3">
-          {hasRecovery && !isRecording && (
-            <div className="mb-3 p-3 bg-amber-50 border border-amber-200 rounded-lg text-sm">
-              <p className="font-medium text-amber-800 mb-2">
-                Unfinished ride found
-              </p>
-              <div className="flex gap-2">
-                <button
-                  type="button"
-                  className="flex-1 px-3 py-1.5 bg-green-500 text-white rounded text-xs font-medium hover:bg-green-600"
-                  onClick={handleContinueRide}
-                  disabled={isRideActionPending}
-                >
-                  Continue
-                </button>
-                <button
-                  type="button"
-                  className="flex-1 px-3 py-1.5 bg-amber-500 text-white rounded text-xs font-medium hover:bg-amber-600"
-                  onClick={handleRecoverRide}
-                  disabled={isRideActionPending}
-                >
-                  Save it
-                </button>
-                <button
-                  type="button"
-                  className="flex-1 px-3 py-1.5 bg-white border border-gray-200 rounded text-xs font-medium text-gray-600 hover:bg-gray-50"
-                  onClick={dismissRecovery}
-                  disabled={isRideActionPending}
-                >
-                  Discard
-                </button>
-              </div>
-            </div>
-          )}
-          <RideHistory
-            selectedRide={selection?.kind === 'ride' ? selection.ride : null}
-            isSelectedRideImported={
-              selection?.kind === 'ride' && Boolean(selection.isImported)
+      {isPhone ? (
+        <div ref={panelRef} className="contents">
+          <BottomSheet
+            id={panelId}
+            label="My rides"
+            isOpen={isOpen}
+            snap={sheetSnap}
+            snapPoints={RIDES_SNAPS}
+            onSnap={handleSheetSnap}
+            isDismissible
+            className="bg-white"
+            returnFocusRef={toggleRef}
+            header={
+              /* The controls lead on a phone: the peek is a record button. */
+              <>
+                <div className="px-4 pb-2">{title}</div>
+                <div className="px-4 pb-3 border-b border-gray-200">
+                  {controls}
+                </div>
+              </>
             }
-            onImportedRideSaved={showSavedRide}
-            pendingRideId={
-              selection?.kind === 'ride' && !selection.ride
-                ? selection.rideId
-                : undefined
-            }
-            onRideDeselect={() => {
-              if (get() === selection) select(null);
-            }}
-            onRideSelect={handleRideSelect}
-            isRecording={isRecording}
-          />
+          >
+            <div className="px-4 py-3">{history}</div>
+          </BottomSheet>
         </div>
-
-        {/* Recording controls */}
-        <div className="px-4 pt-3 pb-[calc(0.75rem+var(--safe-bottom))] border-t border-gray-200">
-          {isRecording ? (
-            <div className="flex flex-col gap-2.5">
-              <div className="flex justify-between text-center">
-                <RecordingStat
-                  value={formatElapsed(elapsedTime)}
-                  label="Time"
-                />
-                <RecordingStat
-                  value={formatDistance(liveDistance)}
-                  label="Distance"
-                />
-                <RecordingStat
-                  value={formatElevation(liveElevationGain)}
-                  label="Climbing"
-                />
-              </div>
-              <div className="flex gap-2">
-                <button
-                  type="button"
-                  className="flex-1 p-2.5 rounded-lg text-sm font-semibold cursor-pointer border-none transition-colors bg-gray-100 text-gray-700 hover:bg-gray-200"
-                  onClick={isPaused ? resumeRecording : pauseRecording}
-                >
-                  {isPaused ? 'Resume' : 'Pause'}
-                </button>
-                <button
-                  type="button"
-                  className="flex-1 p-2.5 rounded-lg text-sm font-semibold cursor-pointer border-none transition-colors bg-red-500 text-white hover:bg-red-600"
-                  onClick={handleRecordClick}
-                  disabled={isRideActionPending}
-                >
-                  Finish
-                </button>
-              </div>
-              <p className="text-[11px] text-gray-400 text-center mt-1 leading-tight">
-                Keep your phone on to track GPS. The screen will stay on.
-              </p>
-            </div>
-          ) : (
-            <button
-              type="button"
-              className="w-full flex items-center gap-2 py-5 px-3.5 border border-gray-200 rounded-lg bg-white cursor-pointer text-[15px] font-medium text-gray-700 transition-colors hover:bg-gray-50"
-              onClick={handleRecordClick}
-              disabled={isRideActionPending}
-            >
-              <div className="w-3 h-3 rounded-full bg-red-500 shrink-0" />
-              <span>Record a Ride</span>
-            </button>
+      ) : (
+        <div
+          id={panelId}
+          ref={panelRef}
+          inert={!isOpen}
+          className={cn(
+            'fixed top-0 right-0 h-full w-[calc(280px+var(--safe-right))] pr-[var(--safe-right)] bg-white shadow-[-2px_0_5px_rgba(0,0,0,0.1)] z-950 overflow-hidden transition-transform duration-300 ease-in-out flex flex-col',
+            'max-md:w-full max-md:max-w-[calc(320px+var(--safe-right))]',
+            isOpen ? 'translate-x-0' : 'translate-x-full pointer-events-none',
           )}
+        >
+          <div className="px-4 pb-2 border-b border-gray-200 pt-[calc(1rem+var(--safe-top))]">
+            {title}
+          </div>
+
+          <div className="relative flex-1 overflow-y-auto px-4 py-3">
+            {history}
+          </div>
+
+          {/* Recording controls */}
+          <div className="px-4 pt-3 pb-[calc(0.75rem+var(--safe-bottom))] border-t border-gray-200">
+            {controls}
+          </div>
         </div>
-      </div>
+      )}
     </>
   );
 }
@@ -379,3 +436,5 @@ function RecordingStat({ value, label }: { value: string; label: string }) {
     </div>
   );
 }
+
+const RIDES_SNAPS: readonly SheetSnap[] = ['peek', 'half', 'full'];

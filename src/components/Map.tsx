@@ -46,6 +46,7 @@ import {
   geocodeAddress,
   updateRouteOpacity,
   flyToBounds,
+  boundsPadding,
   findLocationInArray,
   calculateTrailBounds,
   initTrailBoundsFromDefaults,
@@ -99,6 +100,8 @@ import {
 } from '@/events';
 import { useMapEvent } from '@/hooks/useMapEvent';
 import { clearMapReady, onMapReady, setMapReady } from '@/utils/map-ready';
+import { prefersReducedMotion } from '@/utils/reduced-motion';
+import { getSheetInset, onSheetInsetChange } from '@/utils/sheet-inset';
 import { takeLaunchAction } from '@/utils/launch-action';
 import { isMobileViewport, setSidebarOpen } from '@/hooks/useLayout';
 import { announcePageReady } from '@/platform/native/page-ready';
@@ -115,6 +118,8 @@ const RidesPanel = dynamic(
 // Recenter pause durations: how long to suppress auto-centering after
 // programmatic fly-to animations vs user gestures (drag, zoom, scroll).
 const PAUSE_FLY_MS = 5000;
+/** A re-fit that follows a settling sheet, a little longer than its settle. */
+const SHEET_REFIT_MS = 600;
 const PAUSE_GESTURE_MS = 10000;
 
 // Initialize Mapbox access token from config
@@ -195,6 +200,15 @@ const MapboxMap = memo(function MapboxMap({
   const detectConfirmCountRef = useRef(0);
   const isRecordingRef = useRef(false);
   const pauseRecenterUntil = useRef<number>(0);
+  // The camera move the map last made for the rider (a selection's fit, or a
+  // location picked from a list), until the rider or follow-me moves the
+  // camera: while it holds, a phone sheet that settles at a new height redoes
+  // it, so what was shown stays in the uncovered part of the map.
+  const cameraFitRef = useRef<{
+    /** Set when the move showed this selection; it lapses with it. */
+    selection?: MapSelection;
+    redo: (durationMs: number) => void;
+  } | null>(null);
 
   // Use custom hooks
   const {
@@ -347,7 +361,41 @@ const MapboxMap = memo(function MapboxMap({
 
     map.current.on('dragstart', pauseRecenter);
     map.current.on('wheel', pauseRecenter);
+    map.current.on('movestart', (event) => {
+      if (event.originalEvent) cameraFitRef.current = null;
+    });
   }
+
+  // Keep a fitted selection clear of a phone sheet as it settles at a new
+  // height. Sheets report once per settle, and two can report in one hand-off
+  // (one leaving, one arriving), so the re-fit waits for the next frame.
+  useEffect(() => {
+    let frame = 0;
+    const refit = () => {
+      frame = 0;
+      const fit = cameraFitRef.current;
+      if (!fit || !map.current) return;
+      // Follow-me owns the camera while it is on (it re-centres the rider
+      // above the sheet itself).
+      if (trackingRef.current.isTracking) return;
+      if (fit.selection !== undefined && selectionStore.get() !== fit.selection)
+        return;
+      pauseRecenterUntil.current = Date.now() + PAUSE_FLY_MS;
+      fit.redo(prefersReducedMotion() ? 0 : SHEET_REFIT_MS);
+    };
+    const unsubscribe = onSheetInsetChange(() => {
+      if (!frame) frame = requestAnimationFrame(refit);
+    });
+    return () => {
+      unsubscribe();
+      cancelAnimationFrame(frame);
+    };
+  }, [selectionStore]);
+
+  // Following the rider moves the camera away from any earlier fit.
+  useEffect(() => {
+    if (tracking.isTracking) cameraFitRef.current = null;
+  }, [tracking.isTracking]);
 
   const renderRouteSelection = useCallback(
     (selection: MapSelection) => {
@@ -456,6 +504,15 @@ const MapboxMap = memo(function MapboxMap({
         }
       }
 
+      const fitBounds = bounds;
+      cameraFitRef.current =
+        fitBounds && selection
+          ? {
+              selection,
+              redo: (durationMs) =>
+                flyToBounds(currentMap, fitBounds, { durationMs }),
+            }
+          : null;
       if (bounds) {
         pauseRecenterUntil.current = Date.now() + PAUSE_FLY_MS;
         flyToBounds(currentMap, bounds);
@@ -589,13 +646,20 @@ const MapboxMap = memo(function MapboxMap({
         ).flat();
         // A non-finite corner (malformed feed coord) would make fitBounds throw.
         if (corners.every((n) => Number.isFinite(n))) {
+          const currentMap = map.current;
+          const fleetBounds = location.bounds;
+          const fit = (durationMs: number) =>
+            currentMap.fitBounds(fleetBounds, {
+              ...boundsPadding(currentMap),
+              maxZoom: 16,
+              duration: durationMs,
+              essential: true,
+            });
           pauseRecenterUntil.current = Date.now() + PAUSE_FLY_MS;
-          map.current.fitBounds(location.bounds, {
-            padding: 60,
-            maxZoom: 16,
-            duration: 1000,
-            essential: true,
-          });
+          fit(1000);
+          // On a phone the menu drops to its peek right after this; the
+          // sheet's next settle redoes the fit for the space it leaves.
+          cameraFitRef.current = { redo: fit };
         }
         return;
       }
@@ -620,13 +684,20 @@ const MapboxMap = memo(function MapboxMap({
       }
 
       if (coordinates && map.current) {
+        const currentMap = map.current;
+        const center = coordinates;
+        const flyThere = (durationMs: number) =>
+          currentMap.flyTo({
+            center,
+            // Centred in the part of the map a phone sheet leaves visible.
+            offset: [0, -getSheetInset() / 2],
+            zoom: 17,
+            essential: true,
+            duration: durationMs,
+          });
         pauseRecenterUntil.current = Date.now() + PAUSE_FLY_MS;
-        map.current.flyTo({
-          center: coordinates,
-          zoom: 17,
-          essential: true,
-          duration: 1000,
-        });
+        flyThere(1000);
+        cameraFitRef.current = { redo: flyThere };
 
         // Create a temporary highlight marker using React component
         const marker = createHighlightMarker(coordinates[0], coordinates[1]);
