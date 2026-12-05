@@ -810,113 +810,69 @@ describe('flyToBounds', () => {
 });
 
 describe('updateMtnBikeOpacity', () => {
-  it('should set conditional expressions when a trail is selected', () => {
-    const mockMap = {
+  function stateMap() {
+    return {
+      setFeatureState: vi.fn(),
+      removeFeatureState: vi.fn(),
       setPaintProperty: vi.fn(),
       setLayoutProperty: vi.fn(),
       getLayer: vi.fn().mockReturnValue(true),
     } as unknown as mapboxgl.Map;
+  }
+
+  it('marks the selected trail with feature state instead of repainting the layers', () => {
+    const mockMap = stateMap();
 
     updateMtnBikeOpacity(mockMap, 'Five Points');
 
-    // Main layer should get case expressions for line-opacity and line-width
-    expect(mockMap.setPaintProperty).toHaveBeenCalledWith(
-      MTN_BIKE_LAYER_ID,
-      'line-opacity',
-      ['case', ['==', ['get', 'Trail'], 'Five Points'], 0.9, 0.5],
+    expect(mockMap.setFeatureState).toHaveBeenCalledWith(
+      { source: MTN_BIKE_SOURCE_ID, id: 'Five Points' },
+      { selected: true, inArea: false, outOfArea: false },
     );
-    expect(mockMap.setPaintProperty).toHaveBeenCalledWith(
-      MTN_BIKE_LAYER_ID,
-      'line-width',
-      ['case', ['==', ['get', 'Trail'], 'Five Points'], 4, 3],
+    // A paint or visibility change would make Mapbox re-tile the source.
+    expect(mockMap.setPaintProperty).not.toHaveBeenCalled();
+    expect(mockMap.setLayoutProperty).not.toHaveBeenCalled();
+  });
+
+  it('clears only the previously selected trail when the selection moves', () => {
+    const mockMap = stateMap();
+
+    updateMtnBikeOpacity(mockMap, 'Five Points');
+    updateMtnBikeOpacity(mockMap, 'Chunky');
+
+    expect(mockMap.removeFeatureState).toHaveBeenCalledTimes(1);
+    expect(mockMap.removeFeatureState).toHaveBeenCalledWith({
+      source: MTN_BIKE_SOURCE_ID,
+      id: 'Five Points',
+    });
+    expect(mockMap.setFeatureState).toHaveBeenLastCalledWith(
+      { source: MTN_BIKE_SOURCE_ID, id: 'Chunky' },
+      { selected: true, inArea: false, outOfArea: false },
     );
   });
 
-  it('should reset to default opacity and width when selectedTrailName is null', () => {
-    const mockMap = {
-      setPaintProperty: vi.fn(),
-      setLayoutProperty: vi.fn(),
-      getLayer: vi.fn().mockReturnValue(true),
-    } as unknown as mapboxgl.Map;
+  it('clears the highlight when selectedTrailName is null', () => {
+    const mockMap = stateMap();
 
+    updateMtnBikeOpacity(mockMap, 'Five Points');
+    vi.mocked(mockMap.setFeatureState).mockClear();
     updateMtnBikeOpacity(mockMap, null);
 
-    expect(mockMap.setPaintProperty).toHaveBeenCalledWith(
-      MTN_BIKE_LAYER_ID,
-      'line-opacity',
-      0.5,
-    );
-    expect(mockMap.setPaintProperty).toHaveBeenCalledWith(
-      MTN_BIKE_LAYER_ID,
-      'line-width',
-      3,
-    );
-    expect(mockMap.setLayoutProperty).toHaveBeenCalledWith(
-      `${MTN_BIKE_LAYER_ID} Glow`,
-      'visibility',
-      'none',
-    );
+    expect(mockMap.removeFeatureState).toHaveBeenCalledWith({
+      source: MTN_BIKE_SOURCE_ID,
+      id: 'Five Points',
+    });
+    expect(mockMap.setFeatureState).not.toHaveBeenCalled();
   });
 
-  it('should handle missing casing and glow layers gracefully', () => {
-    const mainLayers = new Set([MTN_BIKE_LAYER_ID]);
+  it('skips a map whose trail layer is missing', () => {
     const mockMap = {
-      setPaintProperty: vi.fn(),
-      getLayer: vi.fn((id: string) =>
-        mainLayers.has(id) ? { id } : undefined,
-      ),
+      ...stateMap(),
+      getLayer: vi.fn().mockReturnValue(undefined),
     } as unknown as mapboxgl.Map;
 
-    expect(() => {
-      updateMtnBikeOpacity(mockMap, 'Five Points');
-    }).not.toThrow();
-
-    // 2 properties on the main layer (no casing/glow).
-    expect(mockMap.setPaintProperty).toHaveBeenCalledTimes(2);
-    expect(mockMap.setPaintProperty).toHaveBeenCalledWith(
-      MTN_BIKE_LAYER_ID,
-      'line-opacity',
-      expect.anything(),
-    );
-  });
-
-  it('should also update casing and glow layers when they exist and trail is selected', () => {
-    const mockMap = {
-      setPaintProperty: vi.fn(),
-      setLayoutProperty: vi.fn(),
-      getLayer: vi.fn().mockReturnValue(true),
-    } as unknown as mapboxgl.Map;
-
-    updateMtnBikeOpacity(mockMap, 'Five Points');
-
-    // Casing layer updates
-    expect(mockMap.setPaintProperty).toHaveBeenCalledWith(
-      `${MTN_BIKE_LAYER_ID} Casing`,
-      'line-opacity',
-      expect.anything(),
-    );
-    expect(mockMap.setPaintProperty).toHaveBeenCalledWith(
-      `${MTN_BIKE_LAYER_ID} Casing`,
-      'line-width',
-      expect.anything(),
-    );
-
-    // Glow layer updates
-    expect(mockMap.setPaintProperty).toHaveBeenCalledWith(
-      `${MTN_BIKE_LAYER_ID} Glow`,
-      'line-opacity',
-      expect.anything(),
-    );
-    expect(mockMap.setPaintProperty).toHaveBeenCalledWith(
-      `${MTN_BIKE_LAYER_ID} Glow`,
-      'line-width',
-      expect.anything(),
-    );
-    expect(mockMap.setLayoutProperty).toHaveBeenCalledWith(
-      `${MTN_BIKE_LAYER_ID} Glow`,
-      'visibility',
-      'visible',
-    );
+    expect(() => updateMtnBikeOpacity(mockMap, 'Five Points')).not.toThrow();
+    expect(mockMap.setFeatureState).not.toHaveBeenCalled();
   });
 });
 
@@ -932,13 +888,18 @@ describe('highlightMtnBikeArea', () => {
     };
   }
 
-  it('should highlight trails matching by recArea', () => {
-    const mockMap = {
+  function stateMap() {
+    return {
+      setFeatureState: vi.fn(),
+      removeFeatureState: vi.fn(),
       setPaintProperty: vi.fn(),
       setLayoutProperty: vi.fn(),
       getLayer: vi.fn().mockReturnValue(true),
     } as unknown as mapboxgl.Map;
+  }
 
+  it('marks trails in the area and dims the rest with feature state', () => {
+    const mockMap = stateMap();
     const trails = [
       makeTrail('Trail A', 'Raccoon Mountain'),
       makeTrail('Trail B', 'Raccoon Mountain'),
@@ -947,31 +908,41 @@ describe('highlightMtnBikeArea', () => {
 
     highlightMtnBikeArea(mockMap, trails, 'Raccoon Mountain');
 
-    // Should set a case/in match expression on the main layer for the area's
-    // trail names (name-matched layers compare trailProp against the id list).
-    const inArea = [
-      'in',
-      ['get', 'Trail'],
-      ['literal', ['Trail A', 'Trail B']],
-    ];
-    expect(mockMap.setPaintProperty).toHaveBeenCalledWith(
-      MTN_BIKE_LAYER_ID,
-      'line-opacity',
-      ['case', inArea, 0.9, 0.4],
+    for (const id of ['Trail A', 'Trail B']) {
+      expect(mockMap.setFeatureState).toHaveBeenCalledWith(
+        { source: MTN_BIKE_SOURCE_ID, id },
+        { selected: false, inArea: true, outOfArea: false },
+      );
+    }
+    expect(mockMap.setFeatureState).toHaveBeenCalledWith(
+      { source: MTN_BIKE_SOURCE_ID, id: 'Trail C' },
+      { selected: false, inArea: false, outOfArea: true },
     );
-    expect(mockMap.setPaintProperty).toHaveBeenCalledWith(
-      MTN_BIKE_LAYER_ID,
-      'line-width',
-      ['case', inArea, 3, 3],
+    expect(mockMap.setPaintProperty).not.toHaveBeenCalled();
+  });
+
+  it('drops every area mark when a single trail is selected next', () => {
+    const mockMap = stateMap();
+    const trails = [
+      makeTrail('Trail A', 'Raccoon Mountain'),
+      makeTrail('Trail C', 'Stringers Ridge'),
+    ];
+
+    highlightMtnBikeArea(mockMap, trails, 'Raccoon Mountain');
+    updateMtnBikeOpacity(mockMap, 'Trail A');
+
+    expect(mockMap.removeFeatureState).toHaveBeenCalledWith({
+      source: MTN_BIKE_SOURCE_ID,
+      id: 'Trail C',
+    });
+    expect(mockMap.setFeatureState).toHaveBeenLastCalledWith(
+      { source: MTN_BIKE_SOURCE_ID, id: 'Trail A' },
+      { selected: true, inArea: false, outOfArea: false },
     );
   });
 
   it('should do nothing when no trails match the area', () => {
-    const mockMap = {
-      setPaintProperty: vi.fn(),
-      getLayer: vi.fn().mockReturnValue(true),
-    } as unknown as mapboxgl.Map;
-
+    const mockMap = stateMap();
     const trails = [
       makeTrail('Trail A', 'Raccoon Mountain'),
       makeTrail('Trail B', 'Stringers Ridge'),
@@ -979,7 +950,7 @@ describe('highlightMtnBikeArea', () => {
 
     highlightMtnBikeArea(mockMap, trails, 'Nonexistent Area');
 
-    // No setPaintProperty calls for MTB layers since no trails matched
+    expect(mockMap.setFeatureState).not.toHaveBeenCalled();
     expect(mockMap.setPaintProperty).not.toHaveBeenCalled();
   });
 });

@@ -879,6 +879,126 @@ function sourceIdForLayer(
   return layer?.source ?? cfg.sourceId ?? null;
 }
 
+// Trails in a GeoJSON source this module creates are highlighted with feature
+// state: the paint expressions below are set once, and a selection only flips
+// per-trail flags. Changing a data-driven paint expression (or a layer's
+// visibility) instead makes Mapbox re-tile the whole source, which stalled
+// the map for hundreds of milliseconds on a phone each time a trail was
+// picked. Layers matched by OSM id, or drawn from a vector tileset, keep the
+// expression path below.
+function usesTrailFeatureState(
+  cfg: TrailLayerConfig,
+): cfg is TrailLayerConfig & { sourceId: string } {
+  return Boolean(cfg.sourceId && cfg.geojsonUrl) && cfg.matchBy !== 'osmId';
+}
+
+function promoteTrailId(cfg: TrailLayerConfig): { promoteId?: string } {
+  return usesTrailFeatureState(cfg) ? { promoteId: cfg.trailProp } : {};
+}
+
+interface TrailHighlightState {
+  selected: boolean;
+  inArea: boolean;
+  outOfArea: boolean;
+  [key: string]: boolean;
+}
+
+const IS_SELECTED: mapboxgl.Expression = [
+  'boolean',
+  ['feature-state', 'selected'],
+  false,
+];
+const IS_IN_AREA: mapboxgl.Expression = [
+  'boolean',
+  ['feature-state', 'inArea'],
+  false,
+];
+const IS_OUT_OF_AREA: mapboxgl.Expression = [
+  'boolean',
+  ['feature-state', 'outOfArea'],
+  false,
+];
+
+// The same values the expression path sets per mode, as one expression each.
+const TRAIL_STATE_PAINT: Record<
+  'base' | 'casing' | 'glow',
+  { 'line-opacity': mapboxgl.Expression; 'line-width': mapboxgl.Expression }
+> = {
+  base: {
+    'line-opacity': [
+      'case',
+      IS_SELECTED,
+      0.9,
+      IS_IN_AREA,
+      0.9,
+      IS_OUT_OF_AREA,
+      0.4,
+      0.5,
+    ],
+    'line-width': ['case', IS_SELECTED, 4, 3],
+  },
+  casing: {
+    'line-opacity': [
+      'case',
+      IS_SELECTED,
+      0.9,
+      IS_IN_AREA,
+      0.6,
+      IS_OUT_OF_AREA,
+      0.4,
+      0.5,
+    ],
+    'line-width': ['case', IS_SELECTED, 6, 5],
+  },
+  glow: {
+    'line-opacity': ['case', IS_SELECTED, 0.7, 0],
+    'line-width': ['case', IS_SELECTED, 24, 0],
+  },
+};
+
+// Trail ids that currently carry state, per map and source, so a new
+// selection clears only those instead of every feature in the source.
+const trailStateIds = new WeakMap<mapboxgl.Map, Map<string, Set<string>>>();
+
+function setTrailStates(
+  map: mapboxgl.Map,
+  sourceId: string,
+  states: Map<string, TrailHighlightState>,
+): void {
+  let bySource = trailStateIds.get(map);
+  if (!bySource) {
+    bySource = new Map();
+    trailStateIds.set(map, bySource);
+  }
+  for (const id of bySource.get(sourceId) ?? []) {
+    if (!states.has(id)) map.removeFeatureState({ source: sourceId, id });
+  }
+  for (const [id, state] of states) {
+    map.setFeatureState({ source: sourceId, id }, state);
+  }
+  bySource.set(sourceId, new Set(states.keys()));
+}
+
+function applyTrailStatePaint(map: mapboxgl.Map, cfg: TrailLayerConfig): void {
+  const layers = {
+    base: cfg.layerId,
+    casing: casingId(cfg.layerId),
+    glow: glowId(cfg.layerId),
+  };
+  for (const [part, layerId] of Object.entries(layers) as [
+    keyof typeof layers,
+    string,
+  ][]) {
+    if (!map.getLayer(layerId)) continue;
+    const paint = TRAIL_STATE_PAINT[part];
+    map.setPaintProperty(layerId, 'line-opacity', paint['line-opacity']);
+    map.setPaintProperty(layerId, 'line-width', paint['line-width']);
+  }
+  if (map.getLayer(layers.glow)) {
+    map.setLayoutProperty(layers.glow, 'visibility', 'visible');
+  }
+}
+
 // Attach any city-managed curated trail vector/GeoJSON sources that are not
 // already baked into the Mapbox Studio style. Idempotent: skips existing ones.
 export function ensureMtnBikeSource(map: mapboxgl.Map): void {
@@ -897,6 +1017,7 @@ export function ensureMtnBikeSource(map: mapboxgl.Map): void {
           map.addSource(sourceId, {
             type: 'geojson',
             data: { type: 'FeatureCollection', features: [] },
+            ...promoteTrailId(cfg),
           });
           void loadCuratedGeojson(
             map,
@@ -908,7 +1029,7 @@ export function ensureMtnBikeSource(map: mapboxgl.Map): void {
           map.addSource(
             sourceId,
             geojsonUrl
-              ? { type: 'geojson', data: geojsonUrl }
+              ? { type: 'geojson', data: geojsonUrl, ...promoteTrailId(cfg) }
               : { type: 'vector', url: cfg.tilesetUrl as string },
           );
         }
@@ -1602,6 +1723,7 @@ export function initMtnBikeLayers(map: mapboxgl.Map): void {
       'line-round-limit',
       ROUND_LINE_LIMIT['line-round-limit'],
     );
+    if (usesTrailFeatureState(cfg)) applyTrailStatePaint(map, cfg);
 
     // Restrict every source to the curated list. A source snapshot can contain
     // unnamed, retired, or non-MTB lines alongside the trails represented in
@@ -1655,6 +1777,24 @@ function setTrailOpacity(
   cfg: TrailLayerConfig,
   selectedTrailName: string | null,
 ): void {
+  if (usesTrailFeatureState(cfg)) {
+    setTrailStates(
+      map,
+      cfg.sourceId,
+      new Map(
+        selectedTrailName
+          ? [
+              [
+                selectedTrailName,
+                { selected: true, inArea: false, outOfArea: false },
+              ],
+            ]
+          : [],
+      ),
+    );
+    return;
+  }
+
   const cId = casingId(cfg.layerId);
   const gId = glowId(cfg.layerId);
 
@@ -1717,6 +1857,25 @@ export function highlightMtnBikeArea(
 
   for (const cfg of TRAIL_LAYERS) {
     if (!map.getLayer(cfg.layerId)) continue;
+
+    if (usesTrailFeatureState(cfg)) {
+      const matched = new Set(matchedTrails.map((t) => t.trailName));
+      setTrailStates(
+        map,
+        cfg.sourceId,
+        new Map(
+          trails.map((t) => [
+            t.trailName,
+            {
+              selected: false,
+              inArea: matched.has(t.trailName),
+              outOfArea: !matched.has(t.trailName),
+            },
+          ]),
+        ),
+      );
+      continue;
+    }
 
     // Boolean: is this feature one of the area's trails?
     const inArea = areaMatchExpr(cfg, matchedTrails);
