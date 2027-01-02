@@ -228,8 +228,7 @@ export interface ParsedGpx {
 /** `not-gpx`: not an XML document with a `<gpx>` root. `no-track`: fewer
  *  than two usable points. */
 export type GpxParseResult =
-  | { ok: true; gpx: ParsedGpx }
-  | { ok: false; reason: 'not-gpx' | 'no-track' };
+  { ok: true; gpx: ParsedGpx } | { ok: false; reason: 'not-gpx' | 'no-track' };
 
 /**
  * Read a track from GPX 1.0 or 1.1 text: every `<trkseg>` in order, or the

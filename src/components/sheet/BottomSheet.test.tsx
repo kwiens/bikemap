@@ -72,33 +72,24 @@ function sheetY(): number {
 /** Drag the header from `fromY` to `toY` over `steps` moves of 16 ms. */
 function drag(fromY: number, toY: number, steps = 10) {
   const header = screen.getByText('Header');
-  let time = 1000;
-  fireEvent.pointerDown(header, {
-    pointerId: 1,
-    button: 0,
-    clientX: 100,
-    clientY: fromY,
-    timeStamp: time,
-  });
-  for (let i = 1; i <= steps; i += 1) {
-    time += 16;
-    window.dispatchEvent(
-      Object.assign(
-        new MouseEvent('pointermove', {
-          clientX: 100,
-          clientY: fromY + ((toY - fromY) * i) / steps,
-        }),
-        {
-          pointerId: 1,
-        },
-      ),
-    );
-  }
-  window.dispatchEvent(
-    Object.assign(new MouseEvent('pointerup', { clientX: 100, clientY: toY }), {
+  // Event timestamps are read-only and synchronous moves can share a tick.
+  function pointer(type: string, clientY: number, timeMs: number) {
+    const event = new PointerEvent(type, {
+      bubbles: true,
       pointerId: 1,
-    }),
-  );
+      button: 0,
+      clientX: 100,
+      clientY,
+    });
+    return Object.defineProperty(event, 'timeStamp', { value: 1000 + timeMs });
+  }
+
+  fireEvent(header, pointer('pointerdown', fromY, 0));
+  for (let i = 1; i <= steps; i += 1) {
+    const y = fromY + ((toY - fromY) * i) / steps;
+    window.dispatchEvent(pointer('pointermove', y, i * 16));
+  }
+  window.dispatchEvent(pointer('pointerup', toY, steps * 16));
 }
 
 describe('BottomSheet', () => {
