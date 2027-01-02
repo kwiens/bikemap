@@ -29,8 +29,7 @@ export interface RideFiles {
 }
 
 export type RideStoreResult =
-  | { ok: true }
-  | { ok: false; error: RideStoreError };
+  { ok: true } | { ok: false; error: RideStoreError };
 
 export interface HostRideStore {
   list(): Promise<{ rides: RideSummary[]; deletedIds: string[] }>;

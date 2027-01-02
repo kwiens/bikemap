@@ -6,8 +6,7 @@
 export const MAX_WAYS_PER_REQUEST = 100;
 
 export type ParsedOsmIds =
-  | { ids: number[]; ok: true }
-  | { error: string; ok: false };
+  { ids: number[]; ok: true } | { error: string; ok: false };
 
 /** Parses and validates the JSON field shape used by Payload and the editor. */
 export function parseOsmIds(value: unknown): ParsedOsmIds {
